@@ -1,0 +1,95 @@
+name: procurement-strategy-postgres
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: procurement-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-procurement_strategy}
+      POSTGRES_USER: ${DB_USERNAME:-procurement_app}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      TZ: UTC
+      PGTZ: UTC
+    ports:
+      - "${PG_HOST_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - procurement_postgres_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: procurement-backend-pg
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 3000
+      APP_NAME: Procurement Strategy API
+      APP_VERSION: 0.1.0
+      API_PREFIX: api/v1
+      CORS_ORIGIN: http://localhost:${PG_FRONTEND_PORT:-5174},http://127.0.0.1:${PG_FRONTEND_PORT:-5174}
+      DB_TYPE: postgres
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: ${DB_DATABASE:-procurement_strategy}
+      DB_USERNAME: ${DB_USERNAME:-procurement_app}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      DB_LOGGING: ${DB_LOGGING:-false}
+      DB_SSL: ${DB_SSL:-false}
+    ports:
+      - "${PG_BACKEND_PORT:-3001}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - procurement_postgres_network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/v1/health/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api/v1
+        VITE_APP_NAME: Procurement Strategy
+        VITE_APP_VERSION: 0.1.0
+        VITE_SWAGGER_URL: http://localhost:${PG_BACKEND_PORT:-3001}/api/docs
+    container_name: procurement-frontend-pg
+    restart: unless-stopped
+    ports:
+      - "${PG_FRONTEND_PORT:-5174}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - procurement_postgres_network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  postgres_data:
+    name: procurement_postgres_data
+
+networks:
+  procurement_postgres_network:
+    name: procurement_postgres_network
+    driver: bridge
