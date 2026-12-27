@@ -58,11 +58,13 @@ async function bootstrap(): Promise<void> {
   const swaggerConfig = new DocumentBuilder()
     .setTitle(appName)
     .setDescription(
-      'REST API foundation for the Logistics Procurement Strategy Decision Support System (Phase 0).',
+      'REST API for the Logistics Procurement Strategy Decision Support System (Phase 1).',
     )
     .setVersion(appVersion)
+    .addBearerAuth()
     .addTag('Health', 'Service liveness, readiness, and database connectivity')
-    .addTag('Auth (Phase 1)', 'Reserved structural module for Phase 1 authentication')
+    .addTag('Auth', 'Authentication and current user session')
+    .addTag('Users', 'User management and role assignment')
     .build();
 
   const document = SwaggerModule.createDocument(app, swaggerConfig);
