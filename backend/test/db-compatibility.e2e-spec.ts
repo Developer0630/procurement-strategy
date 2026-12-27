@@ -25,17 +25,22 @@ describe('Database Entity Portability (e2e)', () => {
     }
   });
 
-  it('persists UUIDv4 primary key and UTC timestamps identically', async () => {
+  it('persists UUIDv4 primary key, Phase 1 auth columns, and UTC timestamps identically', async () => {
     const repo = dataSource.getRepository(User);
-    const testEmail = `phase0-verify-${Date.now()}@example.invalid`;
+    const suffix = Date.now();
+    const testUsername = `phase1_verify_${suffix}`;
+    const testEmail = `phase1-verify-${suffix}@example.invalid`;
     let savedId: string | null = null;
 
     try {
       const beforeInsert = Date.now();
       const user = repo.create({
+        username: testUsername,
         email: testEmail,
-        fullName: 'Phase 0 Verification',
+        passwordHash: 'synthetic-non-login-test-value',
+        fullName: 'Phase 1 Schema Verification',
         isActive: true,
+        tokenVersion: 0,
       });
       const saved = await repo.save(user);
       const afterInsert = Date.now();
@@ -44,8 +49,12 @@ describe('Database Entity Portability (e2e)', () => {
       expect(isValidUuidV4(saved.id)).toBe(true);
 
       const fetched = await repo.findOneByOrFail({ id: saved.id });
+      expect(fetched.username).toBe(testUsername);
       expect(fetched.email).toBe(testEmail);
       expect(fetched.isActive).toBe(true);
+      expect(fetched.tokenVersion).toBe(0);
+      // passwordHash must be excluded from default queries (select: false)
+      expect((fetched as Partial<User>).passwordHash).toBeUndefined();
       expect(fetched.createdAt).toBeInstanceOf(Date);
       expect(fetched.createdAt.getTime()).toBeGreaterThanOrEqual(
         beforeInsert - 2000,
