@@ -25,4 +25,14 @@ export const envValidationSchema = Joi.object({
     .truthy('true')
     .falsy('false')
     .default(false),
+
+  BCRYPT_SALT_ROUNDS: Joi.number().integer().min(10).max(14).default(10),
+  ENABLE_ADMIN_BOOTSTRAP: Joi.boolean()
+    .truthy('true')
+    .falsy('false')
+    .default(false),
+  BOOTSTRAP_ADMIN_USERNAME: Joi.string().min(3).max(100).optional().allow(''),
+  BOOTSTRAP_ADMIN_EMAIL: Joi.string().email().max(255).optional().allow(''),
+  BOOTSTRAP_ADMIN_PASSWORD: Joi.string().min(10).max(128).optional().allow(''),
+  BOOTSTRAP_ADMIN_FULL_NAME: Joi.string().min(2).max(150).optional().allow(''),
 });
