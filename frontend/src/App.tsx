@@ -7,6 +7,7 @@ import { ChangePasswordPage } from './pages/ChangePasswordPage';
 import { UnauthorizedPage } from './pages/UnauthorizedPage';
 import { RoleCode } from './types/auth';
 import { UsersPage } from './pages/UsersPage';
+import { AuditLogsPage } from './pages/AuditLogsPage';
 const DashboardPlaceholder: React.FC = () => {
   const { user, logout, hasRole } = useAuth();
 
@@ -81,14 +82,14 @@ export function App() {
             element={<ProtectedRoute allowedRoles={[RoleCode.SYSTEM_ADMIN]} />}
           >
             <Route path="/admin/users" element={<UsersPage />} />
-            <Route
-              path="/admin/audit-logs"
-              element={
-                <div className="p-8">Trang Audit Logs (Task tiếp theo)</div>
-              }
-            />
+              <Route
+                path="/admin/audit-logs"
+                element={
+                  <AuditLogsPage />
+                }
+              />
           </Route>
-
+              
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
