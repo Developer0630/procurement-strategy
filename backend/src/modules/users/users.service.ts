@@ -14,6 +14,8 @@ import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { QueryUsersDto } from './dto/query-users.dto';
 import { RoleCode } from '../../common/constants/roles.enum';
+import { AuditLogsService } from '../audit-logs/audit-logs.service';
+import { AuditContext } from '../auth/auth.service';
 
 @Injectable()
 export class UsersService {
@@ -24,6 +26,7 @@ export class UsersService {
     private readonly roleRepository: Repository<Role>,
     @InjectRepository(UserRole)
     private readonly userRoleRepository: Repository<UserRole>,
+    private readonly auditLogsService: AuditLogsService,
   ) {}
 
   private sanitizeUser(user: User) {
@@ -45,7 +48,9 @@ export class UsersService {
     });
 
     if (roles.length !== uniqueCodes.length) {
-      throw new BadRequestException('Một hoặc nhiều vai trò không tồn tại trong hệ thống');
+      throw new BadRequestException(
+        'Một hoặc nhiều vai trò không tồn tại trong hệ thống',
+      );
     }
 
     return roles;
@@ -106,7 +111,7 @@ export class UsersService {
     return this.sanitizeUser(user);
   }
 
-  async create(dto: CreateUserDto) {
+  async create(dto: CreateUserDto, actorId: string, ctx?: AuditContext) {
     const normalizedEmail = dto.email.toLowerCase().trim();
     const existing = await this.userRepository.findOne({
       where: { email: normalizedEmail },
@@ -136,10 +141,29 @@ export class UsersService {
     );
     await this.userRoleRepository.save(userRoles);
 
+    await this.auditLogsService.log({
+      userId: actorId,
+      action: 'CREATE_USER',
+      entityType: 'USER',
+      entityId: savedUser.id,
+      details: {
+        email: savedUser.email,
+        fullName: savedUser.fullName,
+        roleCodes: dto.roleCodes,
+      },
+      ipAddress: ctx?.ipAddress ?? null,
+      userAgent: ctx?.userAgent ?? null,
+    });
+
     return this.findOne(savedUser.id);
   }
 
-  async update(id: string, dto: UpdateUserDto, currentUserId: string) {
+  async update(
+    id: string,
+    dto: UpdateUserDto,
+    currentUserId: string,
+    ctx?: AuditContext,
+  ) {
     const user = await this.userRepository.findOne({
       where: { id },
       relations: ['userRoles', 'userRoles.role'],
@@ -173,10 +197,29 @@ export class UsersService {
       await this.userRoleRepository.save(newUserRoles);
     }
 
+    await this.auditLogsService.log({
+      userId: currentUserId,
+      action: 'UPDATE_USER',
+      entityType: 'USER',
+      entityId: id,
+      details: {
+        fullName: dto.fullName,
+        isActive: dto.isActive,
+        roleCodes: dto.roleCodes,
+      },
+      ipAddress: ctx?.ipAddress ?? null,
+      userAgent: ctx?.userAgent ?? null,
+    });
+
     return this.findOne(id);
   }
 
-  async updateStatus(id: string, isActive: boolean, currentUserId: string) {
+  async updateStatus(
+    id: string,
+    isActive: boolean,
+    currentUserId: string,
+    ctx?: AuditContext,
+  ) {
     if (id === currentUserId && !isActive) {
       throw new BadRequestException('Không thể tự khóa tài khoản đang đăng nhập');
     }
@@ -189,10 +232,25 @@ export class UsersService {
     user.isActive = isActive;
     await this.userRepository.save(user);
 
+    await this.auditLogsService.log({
+      userId: currentUserId,
+      action: isActive ? 'ACTIVATE_USER' : 'LOCK_USER',
+      entityType: 'USER',
+      entityId: id,
+      details: { isActive },
+      ipAddress: ctx?.ipAddress ?? null,
+      userAgent: ctx?.userAgent ?? null,
+    });
+
     return this.findOne(id);
   }
 
-  async resetPassword(id: string, newPassword: string) {
+  async resetPassword(
+    id: string,
+    newPassword: string,
+    actorId: string,
+    ctx?: AuditContext,
+  ) {
     const user = await this.userRepository.findOne({ where: { id } });
     if (!user) {
       throw new NotFoundException('Không tìm thấy tài khoản');
@@ -200,6 +258,16 @@ export class UsersService {
 
     user.passwordHash = await bcrypt.hash(newPassword, 10);
     await this.userRepository.save(user);
+
+    // Không ghi mật khẩu mới vào details để đảm bảo bảo mật
+    await this.auditLogsService.log({
+      userId: actorId,
+      action: 'RESET_PASSWORD',
+      entityType: 'USER',
+      entityId: id,
+      ipAddress: ctx?.ipAddress ?? null,
+      userAgent: ctx?.userAgent ?? null,
+    });
 
     return { message: 'Đặt lại mật khẩu thành công' };
   }

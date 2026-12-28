@@ -65,6 +65,7 @@ async function bootstrap(): Promise<void> {
     .addTag('Health', 'Service liveness, readiness, and database connectivity')
     .addTag('Auth', 'Authentication and current user session')
     .addTag('Users', 'User management and role assignment')
+    .addTag('Audit Logs', 'System activity and security audit logs')
     .build();
 
   const document = SwaggerModule.createDocument(app, swaggerConfig);

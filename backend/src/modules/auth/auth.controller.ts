@@ -1,12 +1,13 @@
-import { Controller, Post, Get, Patch, Body } from '@nestjs/common';
-import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
-import { AuthService } from './auth.service';
+import { Body, Controller, Get, Patch, Post, Req } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Request } from 'express';
+import { AuditContext, AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { Public } from '../../common/decorators/public.decorator';
 import {
-  CurrentUser,
   AuthUser,
+  CurrentUser,
 } from '../../common/decorators/current-user.decorator';
 
 @ApiTags('Auth')
@@ -14,10 +15,17 @@ import {
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  private getAuditContext(req: Request): AuditContext {
+    return {
+      ipAddress: req.ip ?? null,
+      userAgent: req.headers['user-agent'] ?? null,
+    };
+  }
+
   @Public()
   @Post('login')
-  login(@Body() dto: LoginDto) {
-    return this.authService.login(dto);
+  login(@Body() dto: LoginDto, @Req() req: Request) {
+    return this.authService.login(dto, this.getAuditContext(req));
   }
 
   @ApiBearerAuth()
@@ -31,13 +39,18 @@ export class AuthController {
   changePassword(
     @CurrentUser() user: AuthUser,
     @Body() dto: ChangePasswordDto,
+    @Req() req: Request,
   ) {
-    return this.authService.changePassword(user.userId, dto);
+    return this.authService.changePassword(
+      user.userId,
+      dto,
+      this.getAuditContext(req),
+    );
   }
 
   @ApiBearerAuth()
   @Post('logout')
-  logout() {
-    return { message: 'Đăng xuất thành công' };
+  logout(@CurrentUser() user: AuthUser, @Req() req: Request) {
+    return this.authService.logout(user.userId, this.getAuditContext(req));
   }
 }

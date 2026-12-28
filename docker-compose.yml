@@ -41,6 +41,7 @@ services:
       APP_NAME: Procurement Strategy API
       APP_VERSION: 0.1.0
       API_PREFIX: api/v1
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       CORS_ORIGIN: http://localhost:${FRONTEND_PORT:-5173},http://127.0.0.1:${FRONTEND_PORT:-5173}
       DB_TYPE: mysql
       DB_HOST: mysql

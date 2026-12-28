@@ -6,8 +6,10 @@ import {
   Patch,
   Post,
   Query,
+  Req,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Request } from 'express';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -20,6 +22,7 @@ import {
   CurrentUser,
   AuthUser,
 } from '../../common/decorators/current-user.decorator';
+import { AuditContext } from '../auth/auth.service';
 
 @ApiTags('Users')
 @ApiBearerAuth()
@@ -27,6 +30,13 @@ import {
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
+
+  private getAuditContext(req: Request): AuditContext {
+    return {
+      ipAddress: req.ip ?? null,
+      userAgent: req.headers['user-agent'] ?? null,
+    };
+  }
 
   @Get()
   findAll(@Query() query: QueryUsersDto) {
@@ -39,8 +49,16 @@ export class UsersController {
   }
 
   @Post()
-  create(@Body() dto: CreateUserDto) {
-    return this.usersService.create(dto);
+  create(
+    @Body() dto: CreateUserDto,
+    @CurrentUser() currentUser: AuthUser,
+    @Req() req: Request,
+  ) {
+    return this.usersService.create(
+      dto,
+      currentUser.userId,
+      this.getAuditContext(req),
+    );
   }
 
   @Patch(':id')
@@ -48,8 +66,14 @@ export class UsersController {
     @Param('id') id: string,
     @Body() dto: UpdateUserDto,
     @CurrentUser() currentUser: AuthUser,
+    @Req() req: Request,
   ) {
-    return this.usersService.update(id, dto, currentUser.userId);
+    return this.usersService.update(
+      id,
+      dto,
+      currentUser.userId,
+      this.getAuditContext(req),
+    );
   }
 
   @Patch(':id/status')
@@ -57,12 +81,28 @@ export class UsersController {
     @Param('id') id: string,
     @Body() dto: UpdateUserStatusDto,
     @CurrentUser() currentUser: AuthUser,
+    @Req() req: Request,
   ) {
-    return this.usersService.updateStatus(id, dto.isActive, currentUser.userId);
+    return this.usersService.updateStatus(
+      id,
+      dto.isActive,
+      currentUser.userId,
+      this.getAuditContext(req),
+    );
   }
 
   @Patch(':id/reset-password')
-  resetPassword(@Param('id') id: string, @Body() dto: ResetPasswordDto) {
-    return this.usersService.resetPassword(id, dto.newPassword);
+  resetPassword(
+    @Param('id') id: string,
+    @Body() dto: ResetPasswordDto,
+    @CurrentUser() currentUser: AuthUser,
+    @Req() req: Request,
+  ) {
+    return this.usersService.resetPassword(
+      id,
+      dto.newPassword,
+      currentUser.userId,
+      this.getAuditContext(req),
+    );
   }
 }
