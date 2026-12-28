@@ -123,8 +123,9 @@ export class UsersService {
 
     const roles = await this.resolveRoles(dto.roleCodes);
     const passwordHash = await bcrypt.hash(dto.password, 10);
-
+    const username = dto.email.toLowerCase().trim().split('@')[0];
     const user = this.userRepository.create({
+      username,
       email: normalizedEmail,
       fullName: dto.fullName.trim(),
       passwordHash,

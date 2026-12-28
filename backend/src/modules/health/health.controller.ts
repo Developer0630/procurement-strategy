@@ -16,7 +16,8 @@ import {
   LivenessResponseDto,
 } from './dto/health-response.dto';
 import { HealthService } from './health.service';
-
+import { Public } from '../../common/decorators/public.decorator';
+@Public()
 @ApiTags('Health')
 @Controller('health')
 export class HealthController {

@@ -29,10 +29,13 @@ export class AuthService {
 
   async login(dto: LoginDto, ctx?: AuditContext) {
     const email = dto.email.toLowerCase().trim();
-    const user = await this.userRepository.findOne({
-      where: { email },
-      relations: ['userRoles', 'userRoles.role'],
-    });
+    const user = await this.userRepository
+      .createQueryBuilder('user')
+      .addSelect('user.passwordHash')
+      .leftJoinAndSelect('user.userRoles', 'userRole')
+      .leftJoinAndSelect('userRole.role', 'role')
+      .where('user.email = :email', { email })
+      .getOne();
 
     if (!user || !user.isActive) {
       await this.auditLogsService.log({
@@ -115,7 +118,12 @@ export class AuthService {
     dto: ChangePasswordDto,
     ctx?: AuditContext,
   ) {
-    const user = await this.userRepository.findOne({ where: { id: userId } });
+    const user = await this.userRepository
+      .createQueryBuilder('user')
+      .addSelect('user.passwordHash')
+      .where('user.id = :userId', { userId })
+      .getOne();
+
     if (!user) {
       throw new UnauthorizedException('Tài khoản không tồn tại');
     }
