@@ -2,7 +2,7 @@ export enum SystemRoleCode {
   SYSTEM_ADMIN = 'SYSTEM_ADMIN',
   PROCUREMENT_MANAGER = 'PROCUREMENT_MANAGER',
   PROCUREMENT_ANALYST = 'PROCUREMENT_ANALYST',
-  MANAGEMENT_VIEWER = 'MANAGEMENT_VIEWER',
+  VIEWER = 'VIEWER',
 }
 
 export interface RoleDefinition {
@@ -31,8 +31,8 @@ export const CANONICAL_ROLES: readonly RoleDefinition[] = [
       'Manages procurement data and performs SWOT, Kraljic, strategy evaluation, and recommendation analysis.',
   },
   {
-    code: SystemRoleCode.MANAGEMENT_VIEWER,
-    name: 'Management / Viewer',
+    code: SystemRoleCode.VIEWER,
+    name: 'Viewer',
     description:
       'Read-only access to dashboards, reports, analyses, and approved procurement strategies.',
   },

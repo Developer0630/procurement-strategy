@@ -14,7 +14,7 @@ import { UserRole } from './user-role.entity';
 /**
  * Role reference entity (Phase 1 RBAC).
  * Stores canonical system roles (SYSTEM_ADMIN, PROCUREMENT_MANAGER,
- * PROCUREMENT_ANALYST, MANAGEMENT_VIEWER) and supports future expansion.
+ * PROCUREMENT_ANALYST, VIEWER) and supports future expansion.
  */
 @Entity({ name: 'roles' })
 export class Role {
