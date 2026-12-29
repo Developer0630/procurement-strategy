@@ -4,11 +4,19 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleCode } from '../../common/constants/roles.enum';
 import { StrategyService } from './strategy.service';
 import {
+  CalculateAlignmentGapDto,
+  DecisionGateDto,
+  InventoryCheckDto,
+  KraljicRelativeDto,
+  TcoSimulateDto,
+} from './dto/procurefit.dto';
+import {
   ClassifyKraljicDto,
   CreateStrategyOptionDto,
   GenerateRecommendationsDto,
   GenerateSwotDto,
 } from './dto/strategy.dto';
+import { ProcureFitCalculator } from './procurefit-calculator';
 
 const WRITE_ROLES = [
   RoleCode.SYSTEM_ADMIN,
@@ -72,4 +80,28 @@ export class StrategyController {
   ) {
     return this.strategyService.generateRecommendations(dto, req.user?.sub);
   }
+  @Post('kraljic/relative')
+computeRelativeKraljic(@Body() dto: KraljicRelativeDto) {
+  return ProcureFitCalculator.computeRelativeKraljic(dto);
+}
+
+@Post('alignment-gap')
+computeAlignmentGap(@Body() dto: CalculateAlignmentGapDto) {
+  return ProcureFitCalculator.computeAlignmentGap(dto);
+}
+
+@Post('tco/simulate')
+simulateTco(@Body() dto: TcoSimulateDto) {
+  return ProcureFitCalculator.computeTco(dto);
+}
+
+@Post('inventory-check')
+inventoryCheck(@Body() dto: InventoryCheckDto) {
+  return ProcureFitCalculator.computeInventoryCheck(dto);
+}
+
+@Post('decision-gate')
+decisionGate(@Body() dto: DecisionGateDto) {
+  return ProcureFitCalculator.computeDecisionGate(dto);
+}
 }
