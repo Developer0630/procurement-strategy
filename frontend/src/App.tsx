@@ -9,6 +9,8 @@ import { RoleCode } from './types/auth';
 import { UsersPage } from './pages/UsersPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { MasterDataPage } from './pages/MasterDataPage';
+import StrategyPage from './pages/StrategyPage';
+
 const DashboardPlaceholder: React.FC = () => {
   const { user, logout, hasRole } = useAuth();
 
@@ -25,6 +27,9 @@ const DashboardPlaceholder: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-4 text-sm">
+          <Link to="/strategy" className="text-blue-600 hover:underline">
+            Chiến lược
+          </Link>
           {hasRole(RoleCode.SYSTEM_ADMIN) && (
             <>
               <Link to="/admin/users" className="text-blue-600 hover:underline">
@@ -36,7 +41,9 @@ const DashboardPlaceholder: React.FC = () => {
               >
                 Audit Logs
               </Link>
-              <Link to="/master-data">Master Data</Link>
+              <Link to="/master-data" className="text-blue-600 hover:underline">
+                Master Data
+              </Link>
             </>
           )}
           <Link to="/change-password" className="text-slate-700 hover:underline">
@@ -77,6 +84,7 @@ export function App() {
           <Route element={<ProtectedRoute />}>
             <Route path="/" element={<DashboardPlaceholder />} />
             <Route path="/change-password" element={<ChangePasswordPage />} />
+            <Route path="/strategy" element={<StrategyPage />} />
           </Route>
 
           {/* Routes chỉ dành cho SYSTEM_ADMIN */}
@@ -84,15 +92,10 @@ export function App() {
             element={<ProtectedRoute allowedRoles={[RoleCode.SYSTEM_ADMIN]} />}
           >
             <Route path="/admin/users" element={<UsersPage />} />
-              <Route
-                path="/admin/audit-logs"
-                element={
-                  <AuditLogsPage />
-                }
-              />
-              <Route path="/master-data" element={<MasterDataPage />} />
+            <Route path="/admin/audit-logs" element={<AuditLogsPage />} />
+            <Route path="/master-data" element={<MasterDataPage />} />
           </Route>
-              
+
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
