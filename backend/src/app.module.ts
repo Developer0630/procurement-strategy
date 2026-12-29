@@ -10,6 +10,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
+import { MasterDataModule } from './modules/master-data/master-data.module';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -28,6 +29,7 @@ import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
     UsersModule,
     AuthModule,
     AuditLogsModule,
+    MasterDataModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: JwtAuthGuard },
