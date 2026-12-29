@@ -74,12 +74,14 @@ export const strategyApi = {
 
   getOptions: () => apiClient.get<StrategyOption[]>('/strategy/options').then((r) => r.data),
   createOption: (payload: {
-    name: string;
-    sourcingType: StrategyOption['sourcingType'];
-    criteriaScores: OptionCriteriaScores;
-    pros?: string;
-    cons?: string;
-  }) => apiClient.post<StrategyOption>('/strategy/options', payload).then((r) => r.data),
+  name: string;
+  sourcingType: StrategyOption['sourcingType'];
+  criteriaScores: OptionCriteriaScores;
+  weights?: OptionCriteriaScores;
+  pros?: string;
+  cons?: string;
+  riskNotes?: string;
+}) => apiClient.post<StrategyOption>('/strategy/options', payload).then((r) => r.data),
 
   getRecommendations: () =>
     apiClient.get<StrategyRecommendation[]>('/strategy/recommendations').then((r) => r.data),
