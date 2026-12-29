@@ -10,6 +10,7 @@ import { UsersPage } from './pages/UsersPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { MasterDataPage } from './pages/MasterDataPage';
 import StrategyPage from './pages/StrategyPage';
+import ProcureFitPage from './pages/ProcureFitPage';
 
 const DashboardPlaceholder: React.FC = () => {
   const { user, logout, hasRole } = useAuth();
@@ -30,6 +31,8 @@ const DashboardPlaceholder: React.FC = () => {
           <Link to="/strategy" className="text-blue-600 hover:underline">
             Chiến lược
           </Link>
+          
+
           {hasRole(RoleCode.SYSTEM_ADMIN) && (
             <>
               <Link to="/admin/users" className="text-blue-600 hover:underline">
@@ -84,7 +87,8 @@ export function App() {
           <Route element={<ProtectedRoute />}>
             <Route path="/" element={<DashboardPlaceholder />} />
             <Route path="/change-password" element={<ChangePasswordPage />} />
-            <Route path="/strategy" element={<StrategyPage />} />
+            <Route path="/strategy" element={<ProcureFitPage />} />
+            <Route path="/strategy-legacy" element={<StrategyPage />} />
           </Route>
 
           {/* Routes chỉ dành cho SYSTEM_ADMIN */}
