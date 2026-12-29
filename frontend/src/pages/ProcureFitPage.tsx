@@ -95,31 +95,30 @@ const fmtVnd = (n: number) => `${Math.round(n).toLocaleString('vi-VN')} đ`;
 
 export default function ProcureFitPage() {
     const [activeTab, setActiveTab] = useState<TabKey>('dashboard');
-    const [items] = useState(DEMO_ITEMS);
+    const [items, setItems] = useState(DEMO_ITEMS);
+    const [dataSource, setDataSource] = useState<'api' | 'demo'>('demo');
+    const [loadingItems, setLoadingItems] = useState(true);
     const [selectedCode, setSelectedCode] = useState(DEMO_ITEMS[0].code);
     const [kraljicData, setKraljicData] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
     const [hasNoConflict, setHasNoConflict] = useState(false);
     const selectedItem = items.find((i) => i.code === selectedCode) ?? items[0];
     useEffect(() => {
-        setLoading(true);
         procureFitApi
-            .kraljicRelative(
-                items.map((i) => ({
-                    code: i.code,
-                    name: i.name,
-                    unitPrice: i.unitPrice,
-                    annualQty: i.annualQty,
-                    supplierCount: i.supplierCount,
-                    leadTimeDays: i.leadTimeDays,
-                    criticality: i.criticality,
-                    supplyRisk: i.supplyRisk,
-                })),
-            )
-            .then((res) => setKraljicData(res))
-            .catch((err) => console.error('Kraljic API error:', err))
-            .finally(() => setLoading(false));
-    }, [items]);
+            .getMasterItems()
+            .then((realItems) => {
+                if (realItems.length > 0) {
+                    setItems(realItems);
+                    setSelectedCode(realItems[0].code);
+                    setDataSource('api');
+                }
+            })
+            .catch((err) => {
+                console.warn('Không tải được Master Data, dùng DEMO_ITEMS:', err);
+                setDataSource('demo');
+            })
+            .finally(() => setLoadingItems(false));
+    }, []);
 
     const totalSpend = useMemo(
         () => kraljicData.reduce((s, i) => s + (i.spend || 0), 0),
@@ -215,6 +214,14 @@ export default function ProcureFitPage() {
                         <p className="text-xs text-slate-500">
                             ABC Plastics • Ngành nhựa • Việt Nam • Đang chọn: <strong>{selectedCode}</strong>
                         </p>
+                        <span
+                            className={`ml-2 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${dataSource === 'api'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                                }`}
+                        >
+                            {loadingItems ? 'Đang tải...' : dataSource === 'api' ? 'Dữ liệu thật (DB)' : 'Dữ liệu Demo'}
+                        </span>
                     </div>
                     <div className="flex items-center gap-2">
                         <button
@@ -234,8 +241,8 @@ export default function ProcureFitPage() {
                                 key={t.key}
                                 onClick={() => setActiveTab(t.key)}
                                 className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition ${activeTab === t.key
-                                        ? 'bg-indigo-600 text-white shadow-sm'
-                                        : 'text-slate-600 hover:bg-slate-100'
+                                    ? 'bg-indigo-600 text-white shadow-sm'
+                                    : 'text-slate-600 hover:bg-slate-100'
                                     }`}
                             >
                                 {t.icon} {t.label}
