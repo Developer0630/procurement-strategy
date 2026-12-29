@@ -8,6 +8,7 @@ import { UnauthorizedPage } from './pages/UnauthorizedPage';
 import { RoleCode } from './types/auth';
 import { UsersPage } from './pages/UsersPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
+import { MasterDataPage } from './pages/MasterDataPage';
 const DashboardPlaceholder: React.FC = () => {
   const { user, logout, hasRole } = useAuth();
 
@@ -35,6 +36,7 @@ const DashboardPlaceholder: React.FC = () => {
               >
                 Audit Logs
               </Link>
+              <Link to="/master-data">Master Data</Link>
             </>
           )}
           <Link to="/change-password" className="text-slate-700 hover:underline">
@@ -88,6 +90,7 @@ export function App() {
                   <AuditLogsPage />
                 }
               />
+              <Route path="/master-data" element={<MasterDataPage />} />
           </Route>
               
           <Route path="*" element={<Navigate to="/" replace />} />
