@@ -7,6 +7,7 @@ import { ItemSpendForecast } from './entities/item-spend-forecast.entity';
 import { SupplyRiskAssessment } from './entities/supply-risk-assessment.entity';
 import { MasterDataController } from './master-data.controller';
 import { MasterDataService } from './master-data.service';
+import { MasterDataImportService } from './master-data-import.service';
 
 @Module({
   imports: [
@@ -19,7 +20,7 @@ import { MasterDataService } from './master-data.service';
     ]),
   ],
   controllers: [MasterDataController],
-  providers: [MasterDataService],
-  exports: [MasterDataService],
+  providers: [MasterDataService, MasterDataImportService],
+  exports: [MasterDataService, MasterDataImportService],
 })
 export class MasterDataModule {}

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -7,11 +8,16 @@ import {
   Post,
   Query,
   Req,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleCode } from '../../common/constants/roles.enum';
 import { MasterDataService } from './master-data.service';
+import { MasterDataImportService } from './master-data-import.service';
+import 'multer';
 import {
   CreateItemCategoryDto,
   CreateProcurementItemDto,
@@ -33,7 +39,9 @@ const WRITE_ROLES = [
 @ApiBearerAuth()
 @Controller('master-data')
 export class MasterDataController {
-  constructor(private readonly masterDataService: MasterDataService) {}
+  constructor(private readonly masterDataService: MasterDataService,
+private readonly masterDataImportService: MasterDataImportService,
+  ) {}
 
   // Categories
   @Get('categories')
@@ -129,5 +137,66 @@ export class MasterDataController {
     @Req() req: { user?: { sub?: string } },
   ) {
     return this.masterDataService.createSupplyRisk(dto, req.user?.sub);
+  }
+
+  // Imports (CSV / Excel)
+  @Post('categories/import')
+  @Roles(...WRITE_ROLES)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 5 * 1024 * 1024 },
+      fileFilter: (_req, file, cb) => {
+        if (!/\.(csv|xlsx|xls)$/i.test(file.originalname)) {
+          return cb(new BadRequestException('Chỉ chấp nhận file .csv, .xlsx hoặc .xls'), false);
+        }
+        cb(null, true);
+      },
+    }),
+  )
+  importCategories(
+    @UploadedFile() file: Express.Multer.File,
+    @Req() req: { user?: { sub?: string } },
+  ) {
+    return this.masterDataImportService.importCategories(file, req.user?.sub);
+  }
+
+  @Post('suppliers/import')
+  @Roles(...WRITE_ROLES)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 5 * 1024 * 1024 },
+      fileFilter: (_req, file, cb) => {
+        if (!/\.(csv|xlsx|xls)$/i.test(file.originalname)) {
+          return cb(new BadRequestException('Chỉ chấp nhận file .csv, .xlsx hoặc .xls'), false);
+        }
+        cb(null, true);
+      },
+    }),
+  )
+  importSuppliers(
+    @UploadedFile() file: Express.Multer.File,
+    @Req() req: { user?: { sub?: string } },
+  ) {
+    return this.masterDataImportService.importSuppliers(file, req.user?.sub);
+  }
+
+  @Post('items/import')
+  @Roles(...WRITE_ROLES)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 5 * 1024 * 1024 },
+      fileFilter: (_req, file, cb) => {
+        if (!/\.(csv|xlsx|xls)$/i.test(file.originalname)) {
+          return cb(new BadRequestException('Chỉ chấp nhận file .csv, .xlsx hoặc .xls'), false);
+        }
+        cb(null, true);
+      },
+    }),
+  )
+  importItems(
+    @UploadedFile() file: Express.Multer.File,
+    @Req() req: { user?: { sub?: string } },
+  ) {
+    return this.masterDataImportService.importItems(file, req.user?.sub);
   }
 }
