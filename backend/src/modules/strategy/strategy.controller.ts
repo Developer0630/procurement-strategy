@@ -1,0 +1,75 @@
+import { Body, Controller, Get, Post, Query, Req } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { RoleCode } from '../../common/constants/roles.enum';
+import { StrategyService } from './strategy.service';
+import {
+  ClassifyKraljicDto,
+  CreateStrategyOptionDto,
+  GenerateRecommendationsDto,
+  GenerateSwotDto,
+} from './dto/strategy.dto';
+
+const WRITE_ROLES = [
+  RoleCode.SYSTEM_ADMIN,
+  RoleCode.PROCUREMENT_MANAGER,
+  RoleCode.PROCUREMENT_ANALYST,
+];
+
+@ApiTags('Procurement Strategy')
+@ApiBearerAuth()
+@Controller('strategy')
+export class StrategyController {
+  constructor(private readonly strategyService: StrategyService) {}
+
+  // SWOT
+  @Get('swot')
+  findAllSwot() {
+    return this.strategyService.findAllSwot();
+  }
+
+  @Post('swot/generate')
+  @Roles(...WRITE_ROLES)
+  generateSwot(@Body() dto: GenerateSwotDto, @Req() req: { user?: { sub?: string } }) {
+    return this.strategyService.generateSwot(dto, req.user?.sub);
+  }
+
+  // Kraljic Matrix
+  @Get('kraljic')
+  findAllKraljic(@Query('period') period?: string) {
+    return this.strategyService.findAllKraljic(period);
+  }
+
+  @Post('kraljic/classify')
+  @Roles(...WRITE_ROLES)
+  classifyKraljic(@Body() dto: ClassifyKraljicDto, @Req() req: { user?: { sub?: string } }) {
+    return this.strategyService.classifyKraljic(dto.period ?? '2026-Q4', req.user?.sub);
+  }
+
+  // Strategy Options Evaluation
+  @Get('options')
+  findAllOptions(@Query('itemId') itemId?: string) {
+    return this.strategyService.findAllOptions(itemId);
+  }
+
+  @Post('options')
+  @Roles(...WRITE_ROLES)
+  createOption(@Body() dto: CreateStrategyOptionDto, @Req() req: { user?: { sub?: string } }) {
+    return this.strategyService.createOption(dto, req.user?.sub);
+  }
+
+  // Recommendations
+  @Get('recommendations')
+  findAllRecommendations() {
+    return this.strategyService.findAllRecommendations();
+  }
+
+  @Post('recommendations/generate')
+  @Roles(...WRITE_ROLES)
+  generateRecommendations(
+    @Body() dto: GenerateRecommendationsDto,
+    @Req() req: { user?: { sub?: string } },
+  ) {
+    return this.strategyService.generateRecommendations(dto, req.user?.sub);
+  }
+}
