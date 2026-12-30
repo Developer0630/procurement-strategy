@@ -17,7 +17,47 @@ export function StrategyGateTab({
   const [options, setOptions] = useState<any[]>([]);
   const [recs, setRecs] = useState<any[]>([]);
   const [genRecs, setGenRecs] = useState(false);
+  const [showOptionForm, setShowOptionForm] = useState(false);
+  const [newOptName, setNewOptName] = useState('');
+  const [newOptDesc, setNewOptDesc] = useState('');
+  const [savingOpt, setSavingOpt] = useState(false);
 
+  const handleCreateOption = (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = newOptName.trim();
+    if (!title) return;
+
+    setSavingOpt(true);
+    const payload = {
+      itemCode: defaultItem.code,
+      name: title,
+      title,
+      description: newOptDesc.trim(),
+      rationale: newOptDesc.trim(),
+      status: 'ACCEPTED',
+    };
+
+    const api = procureFitApi as any;
+    if (typeof api.createOption === 'function') {
+      api
+        .createOption(payload)
+        .then(() => {
+          setNewOptName('');
+          setNewOptDesc('');
+          setShowOptionForm(false);
+          loadStrategyData();
+        })
+        .catch((err: any) => console.error('Create option error:', err))
+        .finally(() => setSavingOpt(false));
+    } else {
+      // Fallback local nếu procurefit.api.ts chưa khai báo createOption
+      setOptions((prev) => [{ id: `local-${Date.now()}`, ...payload }, ...prev]);
+      setNewOptName('');
+      setNewOptDesc('');
+      setShowOptionForm(false);
+      setSavingOpt(false);
+    }
+  };
   const loadStrategyData = () => {
     procureFitApi
       .getOptions()
@@ -73,16 +113,65 @@ export function StrategyGateTab({
       </div>
 
       {/* Options & Recommendations */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      {/* Options & Recommendations */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 print:hidden">
         <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-          <h3 className="text-sm font-bold text-slate-900">
-            Phương án Sourcing (O/T) — {options.length}
-          </h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-slate-900">
+              Phương án Sourcing (O/T) — {options.length}
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowOptionForm((v) => !v)}
+              className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-900 text-white hover:bg-slate-800"
+            >
+              {showOptionForm ? 'Đóng form' : '+ Thêm phương án'}
+            </button>
+          </div>
+
+          {showOptionForm && (
+            <form
+              onSubmit={handleCreateOption}
+              className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-2"
+            >
+              <input
+                type="text"
+                value={newOptName}
+                onChange={(e) => setNewOptName(e.target.value)}
+                placeholder="Tên phương án (vd: Dual Sourcing 70/30 với NCC nội địa)"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+              <textarea
+                rows={2}
+                value={newOptDesc}
+                onChange={(e) => setNewOptDesc(e.target.value)}
+                placeholder="Mô tả / lý do lựa chọn, tác động chi phí & rủi ro..."
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowOptionForm(false)}
+                  className="px-2.5 py-1 rounded-lg text-xs text-slate-600 hover:bg-slate-200/70"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOpt || !newOptName.trim()}
+                  className="px-3 py-1 rounded-lg text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {savingOpt ? 'Đang lưu...' : 'Lưu phương án'}
+                </button>
+              </div>
+            </form>
+          )}
+
           {options.length === 0 ? (
-            <p className="text-xs text-slate-500">Chưa có phương án sourcing trong DB.</p>
+            <p className="text-xs text-slate-500">Chưa có phương án sourcing. Nhấn "+ Thêm phương án" để tạo mới.</p>
           ) : (
             <ul className="space-y-2 text-xs">
-              {options.slice(0, 6).map((opt, idx) => (
+              {options.slice(0, 8).map((opt, idx) => (
                 <li key={opt.id ?? idx} className="rounded-xl border border-slate-200 p-3 bg-slate-50/60">
                   <div className="font-semibold text-slate-900">
                     {opt.name ?? opt.title ?? opt.strategy ?? `Option ${idx + 1}`}
@@ -120,7 +209,7 @@ export function StrategyGateTab({
             <p className="text-xs text-slate-500">Nhấn "Sinh đề xuất" để tạo khuyến nghị từ backend.</p>
           ) : (
             <ul className="space-y-2 text-xs">
-              {recs.slice(0, 6).map((rec, idx) => (
+              {recs.slice(0, 8).map((rec, idx) => (
                 <li key={rec.id ?? idx} className="rounded-xl border border-slate-200 p-3 bg-indigo-50/40">
                   <div className="font-semibold text-indigo-900">
                     {rec.title ?? rec.recommendedStrategy ?? rec.action ?? `Khuyến nghị ${idx + 1}`}
@@ -135,36 +224,113 @@ export function StrategyGateTab({
         </div>
       </div>
 
-      {/* Executive Brief (In / PDF) */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-        <div className="flex items-center justify-between">
+      {/* Executive Brief (Chuẩn in 1 trang / PDF) */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4 print:border-slate-300 print:shadow-none print:rounded-none">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
           <div>
-            <h3 className="text-sm font-bold text-slate-900">Tờ trình tóm tắt 1 trang (Executive Brief)</h3>
-            <p className="text-xs text-slate-500">Dùng nút In / PDF ở thanh header để xuất báo cáo</p>
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600">
+              Executive Brief • Tờ trình phê duyệt chiến lược
+            </div>
+            <h3 className="text-base font-bold text-slate-900 mt-0.5">
+              {defaultItem.name} ({defaultItem.code})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Ngày lập: {new Date().toLocaleDateString('vi-VN')} • Dùng nút In / PDF ở header để xuất báo cáo
+            </p>
           </div>
           <span className={`px-3 py-1 rounded-full text-xs font-bold border ${badgeStyle}`}>
             {gate ? `${gate.status} • ${gate.score}%` : 'Đang tính'}
           </span>
         </div>
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
-            <div className="text-slate-500">Mặt hàng mục tiêu</div>
-            <div className="font-bold text-slate-900 mt-0.5">{defaultItem.name}</div>
-            <div className="text-slate-500">{defaultItem.code} • LT {defaultItem.leadTimeDays} ngày</div>
+            <div className="text-slate-500">Quy mô & Lead Time</div>
+            <div className="font-bold text-slate-900 mt-0.5">
+              {defaultItem.annualQty.toLocaleString('vi-VN')} / năm
+            </div>
+            <div className="text-slate-500">
+              Đơn giá {defaultItem.unitPrice.toLocaleString('vi-VN')} đ • LT {defaultItem.leadTimeDays} ngày
+            </div>
           </div>
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
-            <div className="text-slate-500">Rủi ro tồn kho</div>
+            <div className="text-slate-500">An toàn tồn kho</div>
             <div className="font-bold text-slate-900 mt-0.5">
-              {inv ? (inv.isShort ? `Thiếu ${inv.gapDays} ngày` : 'An toàn') : '—'}
+              {inv ? (inv.isShort ? `Thiếu ${inv.gapDays} ngày` : 'Đủ bao phủ LT') : '—'}
             </div>
-            <div className="text-slate-500">Bao phủ: {inv?.daysCover ?? '—'} ngày</div>
+            <div className="text-slate-500">
+              Tồn hiện tại: {currentStock.toLocaleString('vi-VN')} ({inv?.daysCover ?? '—'} ngày)
+            </div>
           </div>
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
             <div className="text-slate-500">Đồng thuận liên phòng ban</div>
             <div className="font-bold text-slate-900 mt-0.5">
               {hasNoAlignmentConflict ? 'Đã đồng thuận' : 'Còn xung đột (Gap ≥ 2)'}
             </div>
-            <div className="text-slate-500">{recs.length} đề xuất • {options.length} phương án</div>
+            <div className="text-slate-500">
+              {options.length} phương án • {recs.length} đề xuất
+            </div>
+          </div>
+        </div>
+
+        {/* Tóm tắt phương án & khuyến nghị hàng đầu */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <div className="space-y-1.5">
+            <div className="font-bold text-slate-800 uppercase tracking-wide text-[11px]">
+              Phương án Sourcing trọng tâm
+            </div>
+            {options.length === 0 ? (
+              <p className="text-slate-400">Chưa có phương án nào được ghi nhận.</p>
+            ) : (
+              <ul className="list-disc pl-4 space-y-1 text-slate-700">
+                {options.slice(0, 3).map((opt, idx) => (
+                  <li key={opt.id ?? idx}>
+                    <span className="font-semibold">
+                      {opt.name ?? opt.title ?? opt.strategy ?? `Option ${idx + 1}`}
+                    </span>
+                    {(opt.description ?? opt.rationale) ? ` — ${opt.description ?? opt.rationale}` : ''}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div className="space-y-1.5">
+            <div className="font-bold text-slate-800 uppercase tracking-wide text-[11px]">
+              Khuyến nghị hành động
+            </div>
+            {recs.length === 0 ? (
+              <p className="text-slate-400">Chưa có khuyến nghị nào được sinh.</p>
+            ) : (
+              <ul className="list-disc pl-4 space-y-1 text-slate-700">
+                {recs.slice(0, 3).map((rec, idx) => (
+                  <li key={rec.id ?? idx}>
+                    <span className="font-semibold">
+                      {rec.title ?? rec.recommendedStrategy ?? rec.action ?? `Khuyến nghị ${idx + 1}`}
+                    </span>
+                    {(rec.summary ?? rec.reason ?? rec.description) ? ` — ${rec.summary ?? rec.reason ?? rec.description}` : ''}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+
+        {/* Khung ký duyệt (chỉ nổi rõ khi in PDF) */}
+        <div className="grid grid-cols-3 gap-4 pt-6 border-t border-dashed border-slate-200 text-center text-xs text-slate-600">
+          <div>
+            <div className="font-semibold text-slate-800">Procurement Lead</div>
+            <div className="h-10" />
+            <div className="text-[11px] text-slate-400">(Ký & ghi rõ họ tên)</div>
+          </div>
+          <div>
+            <div className="font-semibold text-slate-800">Finance Controller</div>
+            <div className="h-10" />
+            <div className="text-[11px] text-slate-400">(Ký & ghi rõ họ tên)</div>
+          </div>
+          <div>
+            <div className="font-semibold text-slate-800">Giám đốc phê duyệt</div>
+            <div className="h-10" />
+            <div className="text-[11px] text-slate-400">(Ký & ghi rõ họ tên)</div>
           </div>
         </div>
       </div>

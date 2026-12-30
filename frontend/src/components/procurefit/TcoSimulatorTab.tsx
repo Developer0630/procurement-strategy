@@ -41,6 +41,9 @@ export function TcoSimulatorTab({
     swAudit: 25_000_000,
   });
   const [res, setRes] = useState<any>(null);
+  const [showAdvanced, setShowAdvanced] = useState(true);
+
+  const totalSwitchingCost = form.swQa + form.swTrial + form.swAudit;
 
   useEffect(() => {
     setForm((prev) => ({
@@ -95,6 +98,81 @@ export function TcoSimulatorTab({
             <NumField label="Xác suất đứt hàng B" val={form.probB} step="0.01" onChange={(v) => setNum('probB', v)} />
             <NumField label="Downtime/ngày (đ)" val={form.downtimePerDay} onChange={(v) => setNum('downtimePerDay', v)} />
             <NumField label="Chi phí giữ hàng (%)" val={form.holdRatePct} onChange={(v) => setNum('holdRatePct', v)} />
+          </div>
+
+          {/* Tham số nâng cao & Switching Cost */}
+          <div className="pt-3 border-t border-slate-200 space-y-3">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              className="w-full flex items-center justify-between text-xs font-bold uppercase tracking-wide text-slate-700"
+            >
+              <span>Tham số nâng cao & Switching Cost</span>
+              <span className="text-indigo-600 font-semibold normal-case">
+                {showAdvanced ? 'Thu gọn' : 'Mở rộng'}
+              </span>
+            </button>
+
+            {showAdvanced && (
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <NumField
+                    label="Safety Stock A (ngày)"
+                    val={form.safetyStockADays}
+                    onChange={(v) => setNum('safetyStockADays', v)}
+                  />
+                  <NumField
+                    label="Safety Stock B (ngày)"
+                    val={form.safetyStockBDays}
+                    onChange={(v) => setNum('safetyStockBDays', v)}
+                  />
+                  <NumField
+                    label="Gián đoạn A (ngày)"
+                    val={form.daysA}
+                    onChange={(v) => setNum('daysA', v)}
+                  />
+                  <NumField
+                    label="Gián đoạn B (ngày)"
+                    val={form.daysB}
+                    onChange={(v) => setNum('daysB', v)}
+                  />
+                </div>
+
+                <NumField
+                  label="Chi phí Admin / NCC / năm (đ)"
+                  val={form.adminPerSupplier}
+                  step="1000000"
+                  onChange={(v) => setNum('adminPerSupplier', v)}
+                />
+
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-700">Switching Cost</span>
+                    <span className="font-bold text-indigo-700">{fmtM(totalSwitchingCost)}</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <NumField
+                      label="QA (đ)"
+                      val={form.swQa}
+                      step="5000000"
+                      onChange={(v) => setNum('swQa', v)}
+                    />
+                    <NumField
+                      label="Trial (đ)"
+                      val={form.swTrial}
+                      step="5000000"
+                      onChange={(v) => setNum('swTrial', v)}
+                    />
+                    <NumField
+                      label="Audit (đ)"
+                      val={form.swAudit}
+                      step="5000000"
+                      onChange={(v) => setNum('swAudit', v)}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

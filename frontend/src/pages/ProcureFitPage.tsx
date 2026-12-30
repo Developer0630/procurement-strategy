@@ -93,6 +93,69 @@ const fmtM = (n: number) =>
     `${(n / 1e6).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tr`;
 const fmtVnd = (n: number) => `${Math.round(n).toLocaleString('vi-VN')} đ`;
 
+const kraljicQuadrantPlugin = {
+    id: 'kraljicQuadrant',
+    beforeDatasetsDraw(chart: any) {
+        const { ctx, chartArea, scales } = chart;
+        if (!chartArea || !scales?.x || !scales?.y) return;
+
+        const xMid = scales.x.getPixelForValue(55);
+        const yMid = scales.y.getPixelForValue(55);
+        const { left, right, top, bottom } = chartArea;
+
+        ctx.save();
+
+        // Tô nền nhẹ 4 góc (X = Supply Risk, Y = Profit Impact)
+        const fills = [
+            { x: left, y: top, w: xMid - left, h: yMid - top, color: 'rgba(79, 70, 229, 0.05)' },     // Leverage (trên trái)
+            { x: xMid, y: top, w: right - xMid, h: yMid - top, color: 'rgba(225, 29, 72, 0.06)' },    // Strategic (trên phải)
+            { x: left, y: yMid, w: xMid - left, h: bottom - yMid, color: 'rgba(5, 150, 105, 0.05)' }, // Non-critical (dưới trái)
+            { x: xMid, y: yMid, w: right - xMid, h: bottom - yMid, color: 'rgba(217, 119, 6, 0.06)' },// Bottleneck (dưới phải)
+        ];
+        fills.forEach((f) => {
+            ctx.fillStyle = f.color;
+            ctx.fillRect(f.x, f.y, f.w, f.h);
+        });
+
+        // Đường kẻ nét đứt tại ngưỡng 55 / 55
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 5]);
+
+        ctx.beginPath();
+        ctx.moveTo(xMid, top);
+        ctx.lineTo(xMid, bottom);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(left, yMid);
+        ctx.lineTo(right, yMid);
+        ctx.stroke();
+
+        // Nhãn 4 vùng trực tiếp trên chart
+        ctx.setLineDash([]);
+        ctx.font = 'bold 11px sans-serif';
+
+        ctx.fillStyle = '#4338ca';
+        ctx.textAlign = 'left';
+        ctx.fillText('LEVERAGE', left + 8, top + 16);
+
+        ctx.fillStyle = '#be123c';
+        ctx.textAlign = 'right';
+        ctx.fillText('STRATEGIC', right - 8, top + 16);
+
+        ctx.fillStyle = '#047857';
+        ctx.textAlign = 'left';
+        ctx.fillText('NON-CRITICAL', left + 8, bottom - 8);
+
+        ctx.fillStyle = '#b45309';
+        ctx.textAlign = 'right';
+        ctx.fillText('BOTTLENECK', right - 8, bottom - 8);
+
+        ctx.restore();
+    },
+};
+
 export default function ProcureFitPage() {
     const [activeTab, setActiveTab] = useState<TabKey>('dashboard');
     const [items, setItems] = useState(DEMO_ITEMS);
@@ -105,6 +168,49 @@ export default function ProcureFitPage() {
     const [pendingSwotCount, setPendingSwotCount] = useState(0);
     const [conflictCount, setConflictCount] = useState(0);
     const selectedItem = items.find((i) => i.code === selectedCode) ?? items[0];
+    const [itemSearch, setItemSearch] = useState('');
+    const [itemRiskFilter, setItemRiskFilter] = useState<'ALL' | 'High' | 'Medium' | 'Low'>('ALL');
+
+    const filteredItems = useMemo(() => {
+        const q = itemSearch.trim().toLowerCase();
+        return items.filter((i) => {
+            const matchText =
+                !q ||
+                i.code.toLowerCase().includes(q) ||
+                i.name.toLowerCase().includes(q);
+            const matchRisk =
+                itemRiskFilter === 'ALL' ||
+                String(i.supplyRisk ?? '').toLowerCase() === itemRiskFilter.toLowerCase();
+            return matchText && matchRisk;
+        });
+    }, [items, itemSearch, itemRiskFilter]);
+
+    const handleExportCsv = () => {
+        const headers = ['Code', 'Name', 'Unit', 'UnitPrice', 'AnnualQty', 'AnnualSpend', 'SupplierCount', 'LeadTimeDays', 'SupplyRisk', 'KraljicCategory'];
+        const rows = filteredItems.map((i) => {
+            const k = kraljicData.find((x) => x.code === i.code);
+            return [
+                i.code,
+                `"${String(i.name).replace(/"/g, '""')}"`,
+                i.unit,
+                i.unitPrice,
+                i.annualQty,
+                Math.round(i.unitPrice * i.annualQty),
+                i.supplierCount,
+                i.leadTimeDays,
+                i.supplyRisk,
+                k?.category ?? '',
+            ].join(',');
+        });
+        const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `procurefit-items-${new Date().toISOString().slice(0, 10)}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+    };
     useEffect(() => {
         procureFitApi
             .getMasterItems()
@@ -121,6 +227,18 @@ export default function ProcureFitPage() {
             })
             .finally(() => setLoadingItems(false));
     }, []);
+    useEffect(() => {
+        if (!items.length) return;
+        setLoading(true);
+        procureFitApi
+            .kraljicRelative(items)
+            .then((res: any) => {
+                const list = Array.isArray(res) ? res : (res?.items ?? res?.data ?? []);
+                setKraljicData(list);
+            })
+            .catch((err: any) => console.error('Kraljic API error:', err))
+            .finally(() => setLoading(false));
+    }, [items]);
 
     const totalSpend = useMemo(
         () => kraljicData.reduce((s, i) => s + (i.spend || 0), 0),
@@ -298,7 +416,7 @@ export default function ProcureFitPage() {
                                             Đang tính ma trận...
                                         </div>
                                     ) : (
-                                        <Bubble data={bubbleData} options={bubbleOptions} />
+                                        <Bubble data={bubbleData} options={bubbleOptions} plugins={[kraljicQuadrantPlugin]} />
                                     )}
                                 </div>
                             </div>
@@ -401,47 +519,106 @@ export default function ProcureFitPage() {
                 )}
 
                 {activeTab === 'items' && (
-                    <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-                        <div className="flex items-center justify-between">
-                            <h2 className="text-base font-bold text-slate-900">Danh mục hàng hóa đang phân tích</h2>
-                            <Link
-                                to="/master-data"
-                                className="text-xs font-medium px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-                            >
-                                Mở Master Data (CRUD & Import)
-                            </Link>
+                    <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h2 className="text-base font-bold text-slate-900">
+                                    Danh mục hàng hóa đang phân tích ({filteredItems.length}/{items.length})
+                                </h2>
+                                <p className="text-xs text-slate-500">
+                                    Tìm kiếm, lọc theo rủi ro nguồn cung, xuất CSV hoặc nhảy thẳng vào phân tích.
+                                </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                    onClick={handleExportCsv}
+                                    className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                >
+                                    <Download className="w-3.5 h-3.5" /> Xuất CSV
+                                </button>
+                                <Link
+                                    to="/master-data"
+                                    className="text-xs font-medium px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                                >
+                                    Mở Master Data (CRUD & Import)
+                                </Link>
+                            </div>
                         </div>
+
+                        {/* Thanh tìm kiếm & lọc */}
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <input
+                                type="text"
+                                value={itemSearch}
+                                onChange={(e) => setItemSearch(e.target.value)}
+                                placeholder="Tìm theo mã hoặc tên mặt hàng..."
+                                className="flex-1 min-w-[220px] rounded-lg border border-slate-200 px-3 py-1.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+                            />
+                            <select
+                                value={itemRiskFilter}
+                                onChange={(e) => setItemRiskFilter(e.target.value as any)}
+                                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs sm:text-sm text-slate-700"
+                            >
+                                <option value="ALL">Tất cả mức rủi ro</option>
+                                <option value="High">Rủi ro cao (High)</option>
+                                <option value="Medium">Trung bình (Medium)</option>
+                                <option value="Low">Thấp (Low)</option>
+                            </select>
+                        </div>
+
                         <div className="overflow-x-auto">
                             <table className="w-full text-sm text-left border-collapse">
                                 <thead>
                                     <tr className="border-b border-slate-200 text-xs text-slate-500">
                                         <th className="py-2 pr-3">Mã / Tên</th>
+                                        <th className="py-2 px-3">Nhóm Kraljic</th>
                                         <th className="py-2 px-3 text-right">Đơn giá</th>
                                         <th className="py-2 px-3 text-right">SL / năm</th>
+                                        <th className="py-2 px-3 text-right">Chi tiêu / năm</th>
                                         <th className="py-2 px-3 text-center">NCC / LT</th>
-                                        <th className="py-2 pl-3 text-right">Chọn</th>
+                                        <th className="py-2 pl-3 text-right">Hành động</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100">
-                                    {items.map((i) => (
-                                        <tr key={i.code} className={i.code === selectedCode ? 'bg-indigo-50/40' : ''}>
-                                            <td className="py-2.5 pr-3">
-                                                <div className="font-semibold text-slate-900">{i.name}</div>
-                                                <div className="text-xs text-slate-500">{i.code}</div>
-                                            </td>
-                                            <td className="py-2.5 px-3 text-right">{fmtVnd(i.unitPrice)}</td>
-                                            <td className="py-2.5 px-3 text-right">{i.annualQty.toLocaleString('vi-VN')} {i.unit}</td>
-                                            <td className="py-2.5 px-3 text-center text-xs">{i.supplierCount} NCC • {i.leadTimeDays}d</td>
-                                            <td className="py-2.5 pl-3 text-right">
-                                                <button
-                                                    onClick={() => { setSelectedCode(i.code); setActiveTab('tco'); }}
-                                                    className="px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700"
-                                                >
-                                                    Mô phỏng TCO
-                                                </button>
-                                            </td>
-                                        </tr>
-                                    ))}
+                                    {filteredItems.map((i) => {
+                                        const k = kraljicData.find((x) => x.code === i.code);
+                                        const spend = i.unitPrice * i.annualQty;
+                                        return (
+                                            <tr key={i.code} className={i.code === selectedCode ? 'bg-indigo-50/40' : 'hover:bg-slate-50'}>
+                                                <td className="py-2.5 pr-3">
+                                                    <div className="font-semibold text-slate-900">{i.name}</div>
+                                                    <div className="text-xs text-slate-500">{i.code}</div>
+                                                </td>
+                                                <td className="py-2.5 px-3">
+                                                    {k?.category ? (
+                                                        <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-semibold border ${CAT_BADGE[k.category]}`}>
+                                                            {k.category}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-xs text-slate-400">—</span>
+                                                    )}
+                                                </td>
+                                                <td className="py-2.5 px-3 text-right">{fmtVnd(i.unitPrice)}</td>
+                                                <td className="py-2.5 px-3 text-right">{i.annualQty.toLocaleString('vi-VN')} {i.unit}</td>
+                                                <td className="py-2.5 px-3 text-right font-medium">{fmtM(spend)}</td>
+                                                <td className="py-2.5 px-3 text-center text-xs">{i.supplierCount} NCC • {i.leadTimeDays}d</td>
+                                                <td className="py-2.5 pl-3 text-right whitespace-nowrap space-x-1.5">
+                                                    <button
+                                                        onClick={() => { setSelectedCode(i.code); setActiveTab('swot'); }}
+                                                        className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                                    >
+                                                        SWOT
+                                                    </button>
+                                                    <button
+                                                        onClick={() => { setSelectedCode(i.code); setActiveTab('tco'); }}
+                                                        className="px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700"
+                                                    >
+                                                        Mô phỏng TCO
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
                                 </tbody>
                             </table>
                         </div>
