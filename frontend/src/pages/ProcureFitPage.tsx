@@ -205,9 +205,9 @@ export default function ProcureFitPage() {
     ];
 
     return (
-        <div className="min-h-screen bg-slate-50 text-slate-900">
+        <div className="min-h-screen bg-slate-50 text-slate-900 print:bg-white">
             {/* Header */}
-            <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
+            <header className="bg-white border-b border-slate-200 sticky top-0 z-30 print:hidden">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
                     <div>
                         <h1 className="text-lg font-bold tracking-tight text-slate-900">

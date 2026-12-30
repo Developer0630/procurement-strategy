@@ -9,7 +9,7 @@ import { RoleCode } from './types/auth';
 import { UsersPage } from './pages/UsersPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { MasterDataPage } from './pages/MasterDataPage';
-import StrategyPage from './pages/StrategyPage';
+
 import ProcureFitPage from './pages/ProcureFitPage';
 
 const DashboardPlaceholder: React.FC = () => {
@@ -88,7 +88,7 @@ export function App() {
             <Route path="/" element={<DashboardPlaceholder />} />
             <Route path="/change-password" element={<ChangePasswordPage />} />
             <Route path="/strategy" element={<ProcureFitPage />} />
-            <Route path="/strategy-legacy" element={<StrategyPage />} />
+            
           </Route>
 
           {/* Routes chỉ dành cho SYSTEM_ADMIN */}
