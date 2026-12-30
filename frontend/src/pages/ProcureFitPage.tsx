@@ -102,6 +102,8 @@ export default function ProcureFitPage() {
     const [kraljicData, setKraljicData] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
     const [hasNoConflict, setHasNoConflict] = useState(false);
+    const [pendingSwotCount, setPendingSwotCount] = useState(0);
+    const [conflictCount, setConflictCount] = useState(0);
     const selectedItem = items.find((i) => i.code === selectedCode) ?? items[0];
     useEffect(() => {
         procureFitApi
@@ -216,8 +218,8 @@ export default function ProcureFitPage() {
                         </p>
                         <span
                             className={`ml-2 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${dataSource === 'api'
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-amber-50 text-amber-700 border-amber-200'
                                 }`}
                         >
                             {loadingItems ? 'Đang tải...' : dataSource === 'api' ? 'Dữ liệu thật (DB)' : 'Dữ liệu Demo'}
@@ -270,8 +272,8 @@ export default function ProcureFitPage() {
                                 sub="Strategic & Bottleneck"
                                 color="text-rose-600"
                             />
-                            <KpiCard label="Thẻ SWOT chờ duyệt" val={3} sub="Suggested" color="text-amber-600" />
-                            <KpiCard label="Điểm lệch phòng ban" val={2} sub="Gap ≥ 2 cần họp" color="text-rose-600" />
+                            <KpiCard label="Thẻ SWOT chờ duyệt" val={pendingSwotCount} sub="Suggested" color="text-amber-600" />
+                            <KpiCard label="Điểm lệch phòng ban" val={conflictCount} sub="Gap ≥ 2 cần họp" color="text-rose-600" />
                         </div>
 
                         {/* Kraljic Bubble + Spend Doughnut */}
@@ -449,6 +451,8 @@ export default function ProcureFitPage() {
                     <SwotAlignmentTab
                         selectedCode={selectedCode}
                         onConflictChange={setHasNoConflict}
+                        onConflictCountChange={setConflictCount}
+                        onPendingSwotChange={setPendingSwotCount}
                     />
                 )}
                 {activeTab === 'tco' && <TcoSimulatorTab defaultItem={selectedItem} />}

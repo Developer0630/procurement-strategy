@@ -39,7 +39,14 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   if (!res.ok) throw new Error(`API ${path} failed: ${res.status}`);
   return res.json();
 }
-
+async function getJson<T>(path: string): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'GET',
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) throw new Error(`API ${path} failed: ${res.status}`);
+  return res.json();
+}
 export const procureFitApi = {
   // Lấy danh sách mặt hàng thật từ Master Data
   getMasterItems: async (): Promise<ProcureFitItem[]> => {
@@ -77,4 +84,18 @@ export const procureFitApi = {
   }) => postJson<any>('/inventory-check', payload),
   decisionGate: (payload: any) =>
     postJson<any>('/decision-gate', payload),
+  // SWOT
+  getSwot: () => getJson<any[]>('/swot'),
+  generateSwot: (payload: Record<string, unknown> = {}) =>
+    postJson<any>('/swot/generate', payload),
+
+  // Sourcing Options
+  getOptions: () => getJson<any[]>('/options'),
+  createOption: (payload: Record<string, unknown>) =>
+    postJson<any>('/options', payload),
+
+  // Recommendations
+  getRecommendations: () => getJson<any[]>('/recommendations'),
+  generateRecommendations: (payload: Record<string, unknown> = {}) =>
+    postJson<any>('/recommendations/generate', payload),
 };

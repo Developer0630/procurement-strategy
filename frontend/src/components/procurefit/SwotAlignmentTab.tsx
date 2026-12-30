@@ -27,15 +27,40 @@ const DIMS: Array<{ key: DimKey; label: string }> = [
 export function SwotAlignmentTab({
   selectedCode,
   onConflictChange,
+  onConflictCountChange,
+  onPendingSwotChange,
 }: {
   selectedCode: string;
   onConflictChange?: (hasNoConflict: boolean) => void;
+  onConflictCountChange?: (count: number) => void;
+  onPendingSwotChange?: (count: number) => void;
 }) {
   const [finance, setFinance] = useState<DeptScores>({ leverage: 4, supplyRisk: 2, marketOpp: 3, priceVol: 5 });
   const [ops, setOps] = useState<DeptScores>({ leverage: 2, supplyRisk: 5, marketOpp: 2, priceVol: 3 });
   const [procurement, setProcurement] = useState<DeptScores>({ leverage: 3, supplyRisk: 4, marketOpp: 4, priceVol: 4 });
   const [result, setResult] = useState<any>(null);
+  const [swotItems, setSwotItems] = useState<any[]>([]);
+  const [generatingSwot, setGeneratingSwot] = useState(false);
 
+  const loadSwot = () => {
+    procureFitApi
+      .getSwot()
+      .then((raw) => {
+        const list = Array.isArray(raw) ? raw : ((raw as any)?.data ?? []);
+        setSwotItems(list);
+        const pending = list.filter(
+          (x: any) => String(x.status ?? 'SUGGESTED').toUpperCase() === 'SUGGESTED',
+        ).length;
+        onPendingSwotChange?.(pending);
+      })
+      .catch((err) => console.warn('SWOT API error:', err));
+  };
+  // Chỉ tải SWOT khi đổi mặt hàng
+  useEffect(() => {
+    loadSwot();
+  }, [selectedCode]);
+
+  // Chỉ tính Alignment Gap khi đổi điểm slider
   useEffect(() => {
     const timer = setTimeout(() => {
       procureFitApi
@@ -43,11 +68,12 @@ export function SwotAlignmentTab({
         .then((res) => {
           setResult(res);
           onConflictChange?.(res.conflictCount === 0);
+          onConflictCountChange?.(res.conflictCount);
         })
         .catch((err) => console.error('Alignment Gap API error:', err));
     }, 150);
     return () => clearTimeout(timer);
-  }, [finance, ops, procurement, onConflictChange]);
+  }, [finance, ops, procurement, onConflictChange, onConflictCountChange]);
 
   const radarData = {
     labels: DIMS.map((d) => d.label),
@@ -108,6 +134,7 @@ export function SwotAlignmentTab({
                 )}
               </span>
             )}
+            
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -172,6 +199,71 @@ export function SwotAlignmentTab({
           </div>
         </div>
       )}
+      {/* 4 ô SWOT từ Backend */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Ma trận SWOT — {selectedCode}
+            </h3>
+            <p className="text-xs text-slate-500">
+              Dữ liệu từ <code>/api/v1/strategy/swot</code> ({swotItems.length} thẻ)
+            </p>
+          </div>
+          <button
+            onClick={() => {
+              setGeneratingSwot(true);
+              procureFitApi
+                .generateSwot({ itemCode: selectedCode })
+                .then(() => loadSwot())
+                .catch((err) => console.error('Generate SWOT error:', err))
+                .finally(() => setGeneratingSwot(false));
+            }}
+            disabled={generatingSwot}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60"
+          >
+            {generatingSwot ? 'Đang sinh SWOT...' : 'Sinh gợi ý SWOT'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {[
+            { key: 'STRENGTH', label: 'Strengths (Điểm mạnh)', tone: 'bg-emerald-50/70 border-emerald-200 text-emerald-800' },
+            { key: 'WEAKNESS', label: 'Weaknesses (Điểm yếu)', tone: 'bg-amber-50/70 border-amber-200 text-amber-800' },
+            { key: 'OPPORTUNITY', label: 'Opportunities (Cơ hội)', tone: 'bg-indigo-50/70 border-indigo-200 text-indigo-800' },
+            { key: 'THREAT', label: 'Threats (Thách thức)', tone: 'bg-rose-50/70 border-rose-200 text-rose-800' },
+          ].map((q) => {
+            const matched = swotItems.filter((item) =>
+              String(item.type ?? item.category ?? item.quadrant ?? '')
+                .toUpperCase()
+                .startsWith(q.key.slice(0, 1)),
+            );
+            return (
+              <div key={q.key} className={`rounded-xl border p-3.5 space-y-2 ${q.tone}`}>
+                <div className="text-xs font-bold uppercase tracking-wide">
+                  {q.label} ({matched.length})
+                </div>
+                {matched.length === 0 ? (
+                  <p className="text-xs opacity-70">Chưa có thẻ nào.</p>
+                ) : (
+                  <ul className="space-y-1.5 text-xs text-slate-800">
+                    {matched.slice(0, 5).map((m, idx) => (
+                      <li key={m.id ?? idx} className="bg-white/80 rounded-lg px-2.5 py-1.5 border border-black/5">
+                        <div className="font-medium">{m.title ?? m.content ?? m.description}</div>
+                        {m.status && (
+                          <span className="text-[10px] uppercase font-semibold text-slate-500">
+                            {m.status}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }

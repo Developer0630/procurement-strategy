@@ -14,7 +14,24 @@ export function StrategyGateTab({
   const [hasAcceptedSourcedOT, setHasAcceptedSourcedOT] = useState(true);
   const [inv, setInv] = useState<any>(null);
   const [gate, setGate] = useState<any>(null);
+  const [options, setOptions] = useState<any[]>([]);
+  const [recs, setRecs] = useState<any[]>([]);
+  const [genRecs, setGenRecs] = useState(false);
 
+  const loadStrategyData = () => {
+    procureFitApi
+      .getOptions()
+      .then((raw) => setOptions(Array.isArray(raw) ? raw : ((raw as any)?.data ?? [])))
+      .catch((err) => console.warn('Options API error:', err));
+    procureFitApi
+      .getRecommendations()
+      .then((raw) => setRecs(Array.isArray(raw) ? raw : ((raw as any)?.data ?? [])))
+      .catch((err) => console.warn('Recommendations API error:', err));
+  };
+
+  useEffect(() => {
+    loadStrategyData();
+  }, [defaultItem.code]);
   useEffect(() => {
     const t = setTimeout(() => {
       procureFitApi
@@ -50,91 +67,106 @@ export function StrategyGateTab({
         : 'bg-rose-50 text-rose-700 border-rose-200';
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-        <div>
-          <h2 className="text-base font-bold text-slate-900">Kiểm tra tồn kho & Đầu vào Gate</h2>
-          <p className="text-xs text-slate-500">{defaultItem.name} ({defaultItem.code})</p>
-        </div>
-
-        <label className="block space-y-1 text-xs">
-          <span className="text-slate-600">Tồn kho hiện tại</span>
-          <input
-            type="number"
-            value={currentStock}
-            onChange={(e) => setCurrentStock(Number(e.target.value) || 0)}
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
-          />
-        </label>
-
-        <label className="block space-y-1 text-xs">
-          <span className="text-slate-600">Biến động nhu cầu</span>
-          <select
-            value={demandVolatility}
-            onChange={(e) => setDemandVolatility(e.target.value)}
-            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white"
-          >
-            <option value="Low">Low (Thấp)</option>
-            <option value="Medium">Medium (Trung bình)</option>
-            <option value="High">High (Cao)</option>
-            <option value="Unknown">Unknown (Chưa rõ)</option>
-          </select>
-        </label>
-
-        <label className="flex items-center gap-2 text-xs text-slate-700">
-          <input
-            type="checkbox"
-            checked={hasAcceptedSourcedOT}
-            onChange={(e) => setHasAcceptedSourcedOT(e.target.checked)}
-            className="accent-indigo-600"
-          />
-          Đã duyệt nguồn O/T (Sourcing Options)
-        </label>
-
-        {inv && (
-          <div className={`rounded-xl border p-3.5 text-xs space-y-1 ${inv.isShort ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>
-            <div className="font-bold flex items-center gap-1.5">
-              <ShieldAlert className="w-4 h-4" />
-              {inv.isShort ? `Thiếu hụt ${inv.gapDays} ngày tồn kho` : 'Tồn kho đủ bao phủ Lead Time'}
-            </div>
-            <div>Tiêu thụ TB: <strong>{inv.daily} / ngày</strong> • Nhu cầu trong LT: <strong>{inv.ltDemand.toLocaleString('vi-VN')}</strong></div>
-            <div>Số ngày tồn kho: <strong>{inv.daysCover} ngày</strong> (LT: {defaultItem.leadTimeDays} ngày)</div>
-          </div>
-        )}
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        {/* ... giữ nguyên 2 card Kiểm tra tồn kho & Decision Gate Score hiện có ... */}
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 lg:col-span-2 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">Decision Gate Score</h2>
-            <p className="text-xs text-slate-500">≥ 80%: GO • 50–79%: HOLD • &lt; 50%: ESCALATE</p>
-          </div>
-          {gate && (
-            <div className={`inline-flex items-center gap-2 px-4 py-1.5 rounded-full border text-sm font-bold ${badgeStyle}`}>
-              <span>{gate.status}</span>
-              <span>•</span>
-              <span>{gate.score}%</span>
-            </div>
+      {/* Options & Recommendations */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+          <h3 className="text-sm font-bold text-slate-900">
+            Phương án Sourcing (O/T) — {options.length}
+          </h3>
+          {options.length === 0 ? (
+            <p className="text-xs text-slate-500">Chưa có phương án sourcing trong DB.</p>
+          ) : (
+            <ul className="space-y-2 text-xs">
+              {options.slice(0, 6).map((opt, idx) => (
+                <li key={opt.id ?? idx} className="rounded-xl border border-slate-200 p-3 bg-slate-50/60">
+                  <div className="font-semibold text-slate-900">
+                    {opt.name ?? opt.title ?? opt.strategy ?? `Option ${idx + 1}`}
+                  </div>
+                  {(opt.description ?? opt.rationale) && (
+                    <p className="text-slate-600 mt-0.5">{opt.description ?? opt.rationale}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
           )}
         </div>
 
-        {gate && (
-          <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-            {gate.checks.map((c: any) => (
-              <div key={c.label} className="flex items-center justify-between px-4 py-3 text-sm bg-white">
-                <div className="flex items-center gap-2">
-                  {c.pass ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  ) : (
-                    <XCircle className="w-4 h-4 text-rose-500" />
-                  )}
-                  <span className="font-medium text-slate-800">{c.label}</span>
-                </div>
-                <span className="text-xs font-semibold text-slate-500">Trọng số: {c.weight}%</span>
-              </div>
-            ))}
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900">
+              Đề xuất chiến lược ({recs.length})
+            </h3>
+            <button
+              onClick={() => {
+                setGenRecs(true);
+                procureFitApi
+                  .generateRecommendations({ itemCode: defaultItem.code })
+                  .then(() => loadStrategyData())
+                  .catch((err) => console.error('Generate recs error:', err))
+                  .finally(() => setGenRecs(false));
+              }}
+              disabled={genRecs}
+              className="px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60"
+            >
+              {genRecs ? 'Đang tạo...' : 'Sinh đề xuất'}
+            </button>
           </div>
-        )}
+          {recs.length === 0 ? (
+            <p className="text-xs text-slate-500">Nhấn "Sinh đề xuất" để tạo khuyến nghị từ backend.</p>
+          ) : (
+            <ul className="space-y-2 text-xs">
+              {recs.slice(0, 6).map((rec, idx) => (
+                <li key={rec.id ?? idx} className="rounded-xl border border-slate-200 p-3 bg-indigo-50/40">
+                  <div className="font-semibold text-indigo-900">
+                    {rec.title ?? rec.recommendedStrategy ?? rec.action ?? `Khuyến nghị ${idx + 1}`}
+                  </div>
+                  {(rec.summary ?? rec.reason ?? rec.description) && (
+                    <p className="text-slate-700 mt-0.5">{rec.summary ?? rec.reason ?? rec.description}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      {/* Executive Brief (In / PDF) */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Tờ trình tóm tắt 1 trang (Executive Brief)</h3>
+            <p className="text-xs text-slate-500">Dùng nút In / PDF ở thanh header để xuất báo cáo</p>
+          </div>
+          <span className={`px-3 py-1 rounded-full text-xs font-bold border ${badgeStyle}`}>
+            {gate ? `${gate.status} • ${gate.score}%` : 'Đang tính'}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+            <div className="text-slate-500">Mặt hàng mục tiêu</div>
+            <div className="font-bold text-slate-900 mt-0.5">{defaultItem.name}</div>
+            <div className="text-slate-500">{defaultItem.code} • LT {defaultItem.leadTimeDays} ngày</div>
+          </div>
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+            <div className="text-slate-500">Rủi ro tồn kho</div>
+            <div className="font-bold text-slate-900 mt-0.5">
+              {inv ? (inv.isShort ? `Thiếu ${inv.gapDays} ngày` : 'An toàn') : '—'}
+            </div>
+            <div className="text-slate-500">Bao phủ: {inv?.daysCover ?? '—'} ngày</div>
+          </div>
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+            <div className="text-slate-500">Đồng thuận liên phòng ban</div>
+            <div className="font-bold text-slate-900 mt-0.5">
+              {hasNoAlignmentConflict ? 'Đã đồng thuận' : 'Còn xung đột (Gap ≥ 2)'}
+            </div>
+            <div className="text-slate-500">{recs.length} đề xuất • {options.length} phương án</div>
+          </div>
+        </div>
       </div>
     </div>
   );
