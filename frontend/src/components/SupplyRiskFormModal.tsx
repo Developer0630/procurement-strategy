@@ -4,32 +4,17 @@ import {
   type ProcurementItem,
   type SupplyRiskAssessment,
 } from '../api/masterData';
-
-interface SupplyRiskFormValues {
-  itemId: string;
-  supplierCount: string;
-  dependencyRate: string;
-  marketVolatilityScore: string;
-  leadTimeRiskScore: string;
-  notes: string;
-}
+import {
+  initialSupplyRiskFormValues,
+  saveAndRefreshSupplyRiskAssessment,
+  supplyRiskApiErrorMessage,
+} from './supplyRiskForm';
 
 interface SupplyRiskFormModalProps {
   assessment: SupplyRiskAssessment | null;
   items: ProcurementItem[];
   onClose: () => void;
   onSaved: () => Promise<void>;
-}
-
-function initialValues(assessment: SupplyRiskAssessment | null): SupplyRiskFormValues {
-  return {
-    itemId: assessment?.itemId ?? '',
-    supplierCount: assessment ? String(assessment.supplierCount) : '',
-    dependencyRate: assessment ? String(assessment.dependencyRate) : '',
-    marketVolatilityScore: assessment ? String(assessment.marketVolatilityScore) : '',
-    leadTimeRiskScore: assessment ? String(assessment.leadTimeRiskScore) : '',
-    notes: assessment?.notes ?? '',
-  };
 }
 
 function decimalInRange(value: string, minimum: number, maximum: number): number | undefined {
@@ -46,29 +31,6 @@ function integerInRange(value: string, minimum: number, maximum: number): number
   return Number.isSafeInteger(parsed) && parsed >= minimum && parsed <= maximum
     ? parsed
     : undefined;
-}
-
-function responseMessage(payload: unknown): string | undefined {
-  if (typeof payload !== 'object' || payload === null || !('message' in payload)) {
-    return undefined;
-  }
-  const { message } = payload;
-  if (typeof message === 'string') return message;
-  if (Array.isArray(message) && message.every((entry) => typeof entry === 'string')) {
-    return message.join('; ');
-  }
-  return undefined;
-}
-
-function getErrorMessage(error: unknown): string {
-  if (typeof error === 'object' && error !== null && 'response' in error) {
-    const { response } = error;
-    if (typeof response === 'object' && response !== null && 'data' in response) {
-      const message = responseMessage(response.data);
-      if (message) return message;
-    }
-  }
-  return error instanceof Error ? error.message : 'Không thể lưu đánh giá rủi ro cung ứng.';
 }
 
 function riskScorePreview(
@@ -99,7 +61,7 @@ export function SupplyRiskFormModal({
   onClose,
   onSaved,
 }: SupplyRiskFormModalProps) {
-  const [values, setValues] = useState(() => initialValues(assessment));
+  const [values, setValues] = useState(() => initialSupplyRiskFormValues(assessment));
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -141,21 +103,13 @@ export function SupplyRiskFormModal({
 
     setSaving(true);
     try {
-      if (assessment) {
-        await masterDataApi.updateSupplyRiskAssessment(assessment.id, {
-          ...payload,
-          notes: values.notes.trim() || null,
-        });
-      } else {
-        await masterDataApi.createSupplyRiskAssessment({
-          ...payload,
-          notes: values.notes.trim() || undefined,
-        });
-      }
-      await onSaved();
+      await saveAndRefreshSupplyRiskAssessment(masterDataApi, assessment, {
+        ...payload,
+        notes: values.notes,
+      }, onSaved);
       onClose();
     } catch (error) {
-      setErrorMessage(getErrorMessage(error));
+      setErrorMessage(supplyRiskApiErrorMessage(error));
     } finally {
       setSaving(false);
     }

@@ -1,4 +1,8 @@
 import { apiClient } from './client'; // hoặc axios instance có gắn Bearer token
+import {
+  SUPPLY_RISK_COLLECTION_PATH,
+  supplyRiskAssessmentPath,
+} from './supplyRiskContract';
 
 export interface ItemCategory {
   id: string;
@@ -204,14 +208,14 @@ export const masterDataApi = {
   // Supply Risk Assessments
   getSupplyRiskAssessments: (itemId?: string) =>
     apiClient
-      .get<SupplyRiskAssessment[]>('/master-data/supply-risks', {
+      .get<SupplyRiskAssessment[]>(SUPPLY_RISK_COLLECTION_PATH, {
         params: itemId ? { itemId } : undefined,
       })
       .then((r) => r.data),
   createSupplyRiskAssessment: (payload: CreateSupplyRiskInput) =>
-    apiClient.post<SupplyRiskAssessment>('/master-data/supply-risks', payload).then((r) => r.data),
+    apiClient.post<SupplyRiskAssessment>(SUPPLY_RISK_COLLECTION_PATH, payload).then((r) => r.data),
   updateSupplyRiskAssessment: (id: string, payload: UpdateSupplyRiskInput) =>
     apiClient
-      .patch<SupplyRiskAssessment>(`/master-data/supply-risks/${encodeURIComponent(id)}`, payload)
+      .patch<SupplyRiskAssessment>(supplyRiskAssessmentPath(id), payload)
       .then((r) => r.data),
 };

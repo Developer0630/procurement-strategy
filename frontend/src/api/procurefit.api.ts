@@ -1,17 +1,20 @@
 import { TOKEN_KEY } from "./client";
+import { masterDataApi } from './masterData';
+import {
+  loadProcureFitMasterData,
+  formatProcureFitApiError,
+  type KraljicRelativeItem,
+  type ProcureFitMasterData,
+} from './procurefit-data';
 
-export interface ProcureFitItem {
-  code: string;
-  name: string;
-  unit: string;
-  unitPrice: number;
-  annualQty: number;
-  supplierCount: number;
-  leadTimeDays: number;
-  supplyRisk: 'Low' | 'Medium' | 'High';
-  criticality: 'Low' | 'Medium' | 'High';
+export type { KraljicRelativeItem, ProcureFitItem } from './procurefit-data';
+
+export interface KraljicRelativeResult extends Omit<KraljicRelativeItem, 'supplyRisk' | 'criticality'> {
+  spend: number;
+  profitImpact: number;
+  supplyRisk: number;
+  category: 'Strategic' | 'Leverage' | 'Bottleneck' | 'Non-critical';
 }
-type KraljicRelativeItem = Omit<ProcureFitItem, 'unit'>;
 
 export interface SwotAnalysis {
   id: string;
@@ -28,7 +31,6 @@ export interface SwotAnalysis {
 }
 
 const API_BASE = '/api/v1/strategy';
-const MASTER_ITEMS_URL = '/api/v1/master-data/items';
 
 function getAuthHeaders(): Record<string, string> {
   const token = localStorage.getItem(TOKEN_KEY);
@@ -38,24 +40,15 @@ function getAuthHeaders(): Record<string, string> {
   };
 }
 
-function normalizeRisk(v: unknown): 'Low' | 'Medium' | 'High' {
-  const s = String(v ?? 'Medium').toLowerCase();
-  if (s.includes('high') || s.includes('cao')) return 'High';
-  if (s.includes('low') || s.includes('thấp')) return 'Low';
-  return 'Medium';
-}
-
-function getApiErrorMessage(payload: unknown): string | undefined {
-  if (typeof payload !== 'object' || payload === null || !('message' in payload)) {
-    return undefined;
+async function readErrorPayload(response: Response): Promise<unknown> {
+  const responseText = await response.text();
+  if (!responseText) return undefined;
+  try {
+    return JSON.parse(responseText) as unknown;
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
   }
-
-  const { message } = payload;
-  if (typeof message === 'string') return message;
-  if (Array.isArray(message) && message.every((entry) => typeof entry === 'string')) {
-    return message.join('; ');
-  }
-  return undefined;
 }
 
 async function postJson<T>(
@@ -70,22 +63,8 @@ async function postJson<T>(
     body: JSON.stringify(body),
   });
   if (!res.ok) {
-    const errorMessage = `API ${path} failed: ${res.status}`;
-    if (!options.includeErrorDetails) throw new Error(errorMessage);
-
-    const responseText = await res.text();
-    if (responseText) {
-      let payload: unknown;
-      try {
-        payload = JSON.parse(responseText) as unknown;
-      } catch (error) {
-        if (!(error instanceof SyntaxError)) throw error;
-      }
-
-      const details = getApiErrorMessage(payload);
-      if (details) throw new Error(`${errorMessage}: ${details}`);
-    }
-    throw new Error(errorMessage);
+    const payload = options.includeErrorDetails ? await readErrorPayload(res) : undefined;
+    throw new Error(formatProcureFitApiError(path, res.status, payload));
   }
   return res.json();
 }
@@ -94,46 +73,21 @@ async function getJson<T>(path: string): Promise<T> {
     method: 'GET',
     headers: getAuthHeaders(),
   });
-  if (!res.ok) throw new Error(`API ${path} failed: ${res.status}`);
+  if (!res.ok) {
+    throw new Error(formatProcureFitApiError(path, res.status, await readErrorPayload(res)));
+  }
   return res.json();
 }
 export const procureFitApi = {
-  // Lấy danh sách mặt hàng thật từ Master Data
-  getMasterItems: async (): Promise<ProcureFitItem[]> => {
-    const res = await fetch(MASTER_ITEMS_URL, {
-      headers: getAuthHeaders(),
-      credentials: 'include',
-    });
-    if (!res.ok) throw new Error(`Master Data API failed: ${res.status}`);
-    const raw = await res.json();
-    const list: any[] = Array.isArray(raw) ? raw : (raw.data ?? raw.items ?? []);
-
-    return list.map((r) => ({
-      code: r.code ?? r.itemCode ?? r.item_code ?? `ITEM-${r.id ?? ''}`,
-      name: r.name ?? r.itemName ?? r.item_name ?? 'Chưa đặt tên',
-      unit: r.unit ?? r.uom ?? 'đv',
-      unitPrice: Number(r.unitPrice ?? r.unit_price ?? r.price ?? 0),
-      annualQty: Number(r.annualQty ?? r.annual_qty ?? r.annualDemand ?? r.annual_demand ?? 0),
-      supplierCount: Number(r.supplierCount ?? r.supplier_count ?? r.suppliers?.length ?? 1),
-      leadTimeDays: Number(r.leadTimeDays ?? r.lead_time_days ?? r.leadTime ?? 14),
-      supplyRisk: normalizeRisk(r.supplyRisk ?? r.supply_risk),
-      criticality: normalizeRisk(r.criticality),
-    }));
-  },
-
-  kraljicRelative: (items: ProcureFitItem[]) =>
-    postJson<any[]>('/kraljic/relative', {
-      items: items.map((item): KraljicRelativeItem => ({
-        code: item.code,
-        name: item.name,
-        unitPrice: item.unitPrice,
-        annualQty: item.annualQty,
-        supplierCount: item.supplierCount,
-        leadTimeDays: item.leadTimeDays,
-        supplyRisk: item.supplyRisk,
-        criticality: item.criticality,
-      })),
+  loadMasterData: (): Promise<ProcureFitMasterData> =>
+    loadProcureFitMasterData({
+      getItems: masterDataApi.getItems,
+      getSpendForecasts: masterDataApi.getSpendForecasts,
+      getSupplyRiskAssessments: masterDataApi.getSupplyRiskAssessments,
     }),
+
+  kraljicRelative: (items: KraljicRelativeItem[]) =>
+    postJson<KraljicRelativeResult[]>('/kraljic/relative', { items }, { includeErrorDetails: true }),
   alignmentGap: (payload: { finance: any; ops: any; procurement: any }) =>
     postJson<any>('/alignment-gap', payload),
   simulateTco: (payload: any) =>

@@ -5,6 +5,7 @@ import {
   type SupplyRiskAssessment,
 } from '../api/masterData';
 import { SupplyRiskFormModal } from './SupplyRiskFormModal';
+import { supplyRiskApiErrorMessage } from './supplyRiskForm';
 
 interface SupplyRiskManagerProps {
   items: ProcurementItem[];
@@ -25,7 +26,7 @@ function formatDate(value: string | null | undefined): string {
 }
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : 'Không thể tải danh sách đánh giá rủi ro.';
+  return supplyRiskApiErrorMessage(error);
 }
 
 export function SupplyRiskManager({ items }: SupplyRiskManagerProps) {
@@ -42,7 +43,7 @@ export function SupplyRiskManager({ items }: SupplyRiskManagerProps) {
       setLoadError(null);
     } catch (error) {
       setLoadError(errorText(error));
-      console.error('Supply risk assessment loading failed:', error);
+      console.error('Supply risk assessment loading failed:', errorText(error));
     } finally {
       setLoading(false);
     }
