@@ -37,6 +37,98 @@ export interface ProcurementItem {
   status: string;
 }
 
+export interface CreateProcurementItemInput {
+  code: string;
+  name: string;
+  categoryId: string;
+  unit?: string;
+  isCriticalToProduction?: boolean;
+  productionImpactScore?: number;
+  primarySupplierId?: string | null;
+  status?: string;
+}
+
+export interface UpdateProcurementItemInput {
+  name?: string;
+  categoryId?: string;
+  unit?: string;
+  isCriticalToProduction?: boolean;
+  productionImpactScore?: number;
+  primarySupplierId?: string | null;
+  status?: string;
+}
+
+export interface SpendForecast {
+  id: string;
+  itemId: string;
+  item?: ProcurementItem;
+  supplierId?: string | null;
+  period: string;
+  unitPrice: number | string;
+  annualQuantity: number | string;
+  logisticsCost: number | string;
+  totalSpend: number | string;
+  forecastQuantity: number | string;
+  currency: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSpendForecastInput {
+  itemId: string;
+  period: string;
+  unitPrice: number;
+  annualQuantity: number;
+  logisticsCost?: number;
+  currency?: string;
+  supplierId?: string | null;
+  forecastQuantity?: number;
+}
+
+export interface UpdateSpendForecastInput {
+  itemId?: string;
+  period?: string;
+  unitPrice?: number;
+  annualQuantity?: number;
+  logisticsCost?: number;
+  currency?: string;
+  supplierId?: string | null;
+  forecastQuantity?: number;
+}
+
+export interface SupplyRiskAssessment {
+  id: string;
+  itemId: string;
+  item?: ProcurementItem;
+  supplierCount: number;
+  dependencyRate: number | string;
+  marketVolatilityScore: number;
+  leadTimeRiskScore: number;
+  overallRiskScore: number | string;
+  notes?: string | null;
+  assessedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSupplyRiskInput {
+  itemId: string;
+  supplierCount: number;
+  dependencyRate: number;
+  marketVolatilityScore: number;
+  leadTimeRiskScore: number;
+  notes?: string;
+}
+
+export interface UpdateSupplyRiskInput {
+  itemId?: string;
+  supplierCount?: number;
+  dependencyRate?: number;
+  marketVolatilityScore?: number;
+  leadTimeRiskScore?: number;
+  notes?: string | null;
+}
+
 export interface ImportRowError {
   row: number;
   field?: string;
@@ -81,8 +173,10 @@ export const masterDataApi = {
 
   // Procurement Items
   getItems: () => apiClient.get<ProcurementItem[]>('/master-data/items').then((r) => r.data),
-  createItem: (payload: Partial<ProcurementItem>) =>
+  createItem: (payload: CreateProcurementItemInput) =>
     apiClient.post<ProcurementItem>('/master-data/items', payload).then((r) => r.data),
+  updateItem: (id: string, payload: UpdateProcurementItemInput) =>
+    apiClient.patch<ProcurementItem>(`/master-data/items/${encodeURIComponent(id)}`, payload).then((r) => r.data),
   importItems: (file: File) => {
     const formData = new FormData();
     formData.append('file', file);
@@ -92,4 +186,32 @@ export const masterDataApi = {
       })
       .then((r) => r.data);
   },
+
+  // Spend Forecasts
+  getSpendForecasts: (itemId?: string) =>
+    apiClient
+      .get<SpendForecast[]>('/master-data/spend-forecasts', {
+        params: itemId ? { itemId } : undefined,
+      })
+      .then((r) => r.data),
+  createSpendForecast: (payload: CreateSpendForecastInput) =>
+    apiClient.post<SpendForecast>('/master-data/spend-forecasts', payload).then((r) => r.data),
+  updateSpendForecast: (id: string, payload: UpdateSpendForecastInput) =>
+    apiClient
+      .patch<SpendForecast>(`/master-data/spend-forecasts/${encodeURIComponent(id)}`, payload)
+      .then((r) => r.data),
+
+  // Supply Risk Assessments
+  getSupplyRiskAssessments: (itemId?: string) =>
+    apiClient
+      .get<SupplyRiskAssessment[]>('/master-data/supply-risks', {
+        params: itemId ? { itemId } : undefined,
+      })
+      .then((r) => r.data),
+  createSupplyRiskAssessment: (payload: CreateSupplyRiskInput) =>
+    apiClient.post<SupplyRiskAssessment>('/master-data/supply-risks', payload).then((r) => r.data),
+  updateSupplyRiskAssessment: (id: string, payload: UpdateSupplyRiskInput) =>
+    apiClient
+      .patch<SupplyRiskAssessment>(`/master-data/supply-risks/${encodeURIComponent(id)}`, payload)
+      .then((r) => r.data),
 };

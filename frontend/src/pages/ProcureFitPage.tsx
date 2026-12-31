@@ -19,7 +19,7 @@ import {
     type ChartOptions,
 } from 'chart.js';
 import { Bubble, Doughnut } from 'react-chartjs-2';
-import { procureFitApi } from '../api/procurefit.api';
+import { procureFitApi, type ProcureFitItem } from '../api/procurefit.api';
 import { Link } from 'react-router-dom';
 import { SwotAlignmentTab } from '../components/procurefit/SwotAlignmentTab';
 import { TcoSimulatorTab } from '../components/procurefit/TcoSimulatorTab';
@@ -28,7 +28,7 @@ ChartJS.register(LinearScale, PointElement, ArcElement, Tooltip, Legend);
 
 type TabKey = 'dashboard' | 'items' | 'swot' | 'tco' | 'strategy';
 
-const DEMO_ITEMS = [
+const DEMO_ITEMS: ProcureFitItem[] = [
     {
         code: 'RM-PP-001',
         name: 'PP Resin (Hạt nhựa nguyên sinh)',
@@ -165,7 +165,6 @@ export default function ProcureFitPage() {
     const [kraljicData, setKraljicData] = useState<any[]>([]);
     const [loading, setLoading] = useState(false);
     const [hasNoConflict, setHasNoConflict] = useState(false);
-    const [pendingSwotCount, setPendingSwotCount] = useState(0);
     const [conflictCount, setConflictCount] = useState(0);
     const selectedItem = items.find((i) => i.code === selectedCode) ?? items[0];
     const [itemSearch, setItemSearch] = useState('');
@@ -390,7 +389,6 @@ export default function ProcureFitPage() {
                                 sub="Strategic & Bottleneck"
                                 color="text-rose-600"
                             />
-                            <KpiCard label="Thẻ SWOT chờ duyệt" val={pendingSwotCount} sub="Suggested" color="text-amber-600" />
                             <KpiCard label="Điểm lệch phòng ban" val={conflictCount} sub="Gap ≥ 2 cần họp" color="text-rose-600" />
                         </div>
 
@@ -629,7 +627,6 @@ export default function ProcureFitPage() {
                         selectedCode={selectedCode}
                         onConflictChange={setHasNoConflict}
                         onConflictCountChange={setConflictCount}
-                        onPendingSwotChange={setPendingSwotCount}
                     />
                 )}
                 {activeTab === 'tco' && <TcoSimulatorTab defaultItem={selectedItem} />}
@@ -660,15 +657,6 @@ function KpiCard({
             <div className="text-xs font-medium text-slate-500">{label}</div>
             <div className={`text-2xl font-bold mt-1 ${color}`}>{val}</div>
             <div className="text-[11px] text-slate-400 mt-0.5">{sub}</div>
-        </div>
-    );
-}
-
-function PlaceholderCard({ title, desc }: { title: string; desc: string }) {
-    return (
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 text-sm">
-            <h2 className="font-bold text-slate-900">{title}</h2>
-            <p className="text-slate-500 mt-1">{desc}</p>
         </div>
     );
 }

@@ -2,6 +2,26 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, XCircle, ShieldAlert } from 'lucide-react';
 import { procureFitApi } from '../../api/procurefit.api';
 
+interface InventoryCheckResult {
+  daily: number;
+  ltDemand: number;
+  daysCover: number;
+  gapDays: number;
+  isShort: boolean;
+}
+
+interface DecisionGateCheck {
+  label: string;
+  weight: number;
+  pass: boolean;
+}
+
+interface DecisionGateResult {
+  score: number;
+  status: 'GO' | 'HOLD' | 'ESCALATE';
+  checks: DecisionGateCheck[];
+}
+
 export function StrategyGateTab({
   defaultItem,
   hasNoAlignmentConflict,
@@ -12,8 +32,8 @@ export function StrategyGateTab({
   const [currentStock, setCurrentStock] = useState(11000);
   const [demandVolatility, setDemandVolatility] = useState('Medium');
   const [hasAcceptedSourcedOT, setHasAcceptedSourcedOT] = useState(true);
-  const [inv, setInv] = useState<any>(null);
-  const [gate, setGate] = useState<any>(null);
+  const [inv, setInv] = useState<InventoryCheckResult | null>(null);
+  const [gate, setGate] = useState<DecisionGateResult | null>(null);
   const [options, setOptions] = useState<any[]>([]);
   const [recs, setRecs] = useState<any[]>([]);
   const [genRecs, setGenRecs] = useState(false);
@@ -109,7 +129,110 @@ export function StrategyGateTab({
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* ... giữ nguyên 2 card Kiểm tra tồn kho & Decision Gate Score hiện có ... */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Kiểm tra tồn kho</h3>
+              <p className="mt-1 text-xs text-slate-500">
+                So sánh tồn kho hiện tại với nhu cầu trong thời gian giao hàng.
+              </p>
+            </div>
+            {inv && (
+              inv.isShort
+                ? <XCircle className="h-5 w-5 shrink-0 text-rose-600" aria-label="Thiếu tồn kho" />
+                : <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" aria-label="Đủ tồn kho" />
+            )}
+          </div>
+
+          <label className="block space-y-1 text-xs">
+            <span className="font-medium text-slate-700">Tồn kho hiện tại</span>
+            <input
+              type="number"
+              min={0}
+              step={1}
+              value={currentStock}
+              onChange={(event) => setCurrentStock(Math.max(0, Number(event.target.value) || 0))}
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            />
+          </label>
+
+          {inv ? (
+            <div className="rounded-xl bg-slate-50 p-3 text-xs">
+              <div className="font-semibold text-slate-800">
+                {inv.isShort ? `Thiếu ${inv.gapDays} ngày` : 'Đủ bao phủ thời gian giao hàng'}
+              </div>
+              <div className="mt-1 text-slate-600">
+                Bao phủ {inv.daysCover} ngày · Nhu cầu lead time {inv.ltDemand.toLocaleString('vi-VN')} đơn vị
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500">Đang tính mức bao phủ tồn kho...</p>
+          )}
+        </section>
+
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4 lg:col-span-2">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Decision Gate</h3>
+              <p className="mt-1 text-xs text-slate-500">
+                Điểm tổng hợp từ các điều kiện đầu vào bên dưới.
+              </p>
+            </div>
+            <ShieldAlert className="h-5 w-5 shrink-0 text-indigo-600" aria-hidden="true" />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block space-y-1 text-xs">
+              <span className="font-medium text-slate-700">Biến động nhu cầu</span>
+              <select
+                value={demandVolatility}
+                onChange={(event) => setDemandVolatility(event.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
+              >
+                <option value="Low">Thấp</option>
+                <option value="Medium">Trung bình</option>
+                <option value="High">Cao</option>
+                <option value="Unknown">Chưa xác định</option>
+              </select>
+            </label>
+
+            <label className="flex items-center gap-2 rounded-lg border border-slate-200 p-3 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                checked={hasAcceptedSourcedOT}
+                onChange={(event) => setHasAcceptedSourcedOT(event.target.checked)}
+                className="rounded border-slate-300"
+              />
+              <span>
+                Có phương án sourcing O/T đã được chấp nhận
+                <span className="mt-1 block text-[11px] text-slate-500">
+                  Đầu vào thủ công cho phép tính, không phải bản ghi phê duyệt.
+                </span>
+              </span>
+            </label>
+          </div>
+
+          {gate ? (
+            <>
+              <div className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-bold ${badgeStyle}`}>
+                <span>{gate.status}</span>
+                <span>{gate.score}%</span>
+              </div>
+              <ul className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+                {gate.checks.map((check) => (
+                  <li key={check.label} className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2">
+                    <span className="text-slate-700">{check.label}</span>
+                    <span className={check.pass ? 'font-semibold text-emerald-700' : 'font-semibold text-slate-500'}>
+                      {check.pass ? 'Đạt' : 'Chưa đạt'} · {check.weight}%
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="text-xs text-slate-500">Đang tính điểm Decision Gate...</p>
+          )}
+        </section>
       </div>
 
       {/* Options & Recommendations */}

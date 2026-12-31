@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { DataSource, Repository } from 'typeorm';
 import { SwotAnalysis } from './entities/swot-analysis.entity';
 import { KraljicClassification, KraljicQuadrant } from './entities/kraljic-classification.entity';
 import { OptionCriteriaScores, StrategyOption } from './entities/strategy-option.entity';
@@ -25,9 +25,14 @@ const DEFAULT_WEIGHTS: OptionCriteriaScores = {
   risk: 10,
 };
 
+const COMPANY_WIDE_SWOT_TITLE = 'Phân tích SWOT toàn doanh nghiệp';
+const COMPANY_WIDE_SWOT_LOCK = 'procurefit:company-wide-swot';
+
 @Injectable()
 export class StrategyService {
   constructor(
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
     @InjectRepository(SwotAnalysis)
     private readonly swotRepo: Repository<SwotAnalysis>,
     @InjectRepository(KraljicClassification)
@@ -48,7 +53,15 @@ export class StrategyService {
   ) {}
 
   // ==================== 1. SWOT ANALYSIS ====================
-  findAllSwot() {
+  findAllSwot(companyWideOnly = false) {
+    if (companyWideOnly) {
+      return this.swotRepo.find({
+        where: { title: COMPANY_WIDE_SWOT_TITLE },
+        order: { createdAt: 'DESC' },
+        take: 1,
+      });
+    }
+
     return this.swotRepo.find({ order: { createdAt: 'DESC' } });
   }
 
@@ -108,28 +121,30 @@ export class StrategyService {
       threats.push(`Có ${highRiskCount} đánh giá rủi ro nguồn cung ở mức cao (≥ 3.5/5).`);
     }
 
-    const saved = await this.swotRepo.save(
-      this.swotRepo.create({
-        title: dto.title,
-        period: dto.period ?? '2026-Q4',
-        strengths: [...strengths, ...(dto.extraStrengths ?? [])],
-        weaknesses: [...weaknesses, ...(dto.extraWeaknesses ?? [])],
-        opportunities: [...opportunities, ...(dto.extraOpportunities ?? [])],
-        threats: [...threats, ...(dto.extraThreats ?? [])],
-        metricsSnapshot: {
-          supplierCount: suppliers.length,
-          itemCount: items.length,
-          domesticCount,
-          intlCount,
-          avgQuality,
-          avgOtd,
-          avgLeadTime,
-          totalSpend,
-          highRiskCount,
-        },
-        notes: dto.notes ?? null,
-        createdBy: userId ?? null,
-      }),
+    const report = {
+      title: dto.title,
+      period: dto.period ?? '2026-Q4',
+      strengths: [...strengths, ...(dto.extraStrengths ?? [])],
+      weaknesses: [...weaknesses, ...(dto.extraWeaknesses ?? [])],
+      opportunities: [...opportunities, ...(dto.extraOpportunities ?? [])],
+      threats: [...threats, ...(dto.extraThreats ?? [])],
+      metricsSnapshot: {
+        supplierCount: suppliers.length,
+        itemCount: items.length,
+        domesticCount,
+        intlCount,
+        avgQuality,
+        avgOtd,
+        avgLeadTime,
+        totalSpend,
+        highRiskCount,
+      },
+      notes: dto.notes ?? null,
+      createdBy: userId ?? null,
+    };
+    const saved = await this.saveGeneratedSwot(
+      report,
+      dto.title === COMPANY_WIDE_SWOT_TITLE,
     );
 
     await this.auditLogsService.log({
@@ -141,6 +156,79 @@ export class StrategyService {
     });
 
     return saved;
+  }
+
+  private async saveGeneratedSwot(
+    report: Omit<SwotAnalysis, 'id' | 'createdAt' | 'updatedAt'>,
+    companyWide: boolean,
+  ): Promise<SwotAnalysis> {
+    const queryRunner = this.dataSource.createQueryRunner();
+    let connected = false;
+    let mysqlLockAcquired = false;
+
+    try {
+      await queryRunner.connect();
+      connected = true;
+      await queryRunner.startTransaction();
+
+      if (companyWide && this.dataSource.options.type === 'mysql') {
+        const result: unknown = await queryRunner.query(
+          'SELECT GET_LOCK(?, 10) AS acquired',
+          [COMPANY_WIDE_SWOT_LOCK],
+        );
+        const lockRow = Array.isArray(result) ? result[0] : undefined;
+        if (
+          typeof lockRow !== 'object' ||
+          lockRow === null ||
+          !('acquired' in lockRow) ||
+          Number(lockRow.acquired) !== 1
+        ) {
+          throw new Error('Could not acquire the company-wide SWOT generation lock.');
+        }
+        mysqlLockAcquired = true;
+      } else if (companyWide && this.dataSource.options.type === 'postgres') {
+        await queryRunner.query(
+          'SELECT pg_advisory_xact_lock(hashtext($1))',
+          [COMPANY_WIDE_SWOT_LOCK],
+        );
+      } else if (companyWide) {
+        throw new Error(
+          `Company-wide SWOT locking is unsupported for database type "${this.dataSource.options.type}".`,
+        );
+      }
+
+      const repository = queryRunner.manager.getRepository(SwotAnalysis);
+      const existing = companyWide
+        ? await repository.findOne({
+            where: { title: COMPANY_WIDE_SWOT_TITLE },
+            order: { createdAt: 'DESC' },
+          })
+        : null;
+      const entity = existing
+        ? Object.assign(existing, report, { createdBy: existing.createdBy })
+        : repository.create(report);
+      const saved = await repository.save(entity);
+
+      await queryRunner.commitTransaction();
+      return saved;
+    } catch (error) {
+      if (connected && queryRunner.isTransactionActive) {
+        await queryRunner.rollbackTransaction();
+      }
+      throw error;
+    } finally {
+      try {
+        if (connected && mysqlLockAcquired) {
+          await queryRunner.query('SELECT RELEASE_LOCK(?)', [
+            COMPANY_WIDE_SWOT_LOCK,
+          ]);
+        }
+      } finally {
+        if (connected) {
+          await queryRunner.release();
+        }
+      }
+    }
   }
 
   // ==================== 2. KRALJIC MATRIX ====================
@@ -166,10 +254,15 @@ export class StrategyService {
     const maxSpend = Math.max(...Array.from(spendByItem.values()), 1);
 
     const latestRiskByItem = new Map<string, SupplyRiskAssessment>();
-    for (const r of risks) {
-      const prev = latestRiskByItem.get(r.itemId);
-      if (!prev || new Date(r.createdAt) > new Date(prev.createdAt)) {
-        latestRiskByItem.set(r.itemId, r);
+    const risksByRecency = [...risks].sort(
+      (a, b) =>
+        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime() ||
+        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() ||
+        b.id.localeCompare(a.id),
+    );
+    for (const risk of risksByRecency) {
+      if (!latestRiskByItem.has(risk.itemId)) {
+        latestRiskByItem.set(risk.itemId, risk);
       }
     }
 

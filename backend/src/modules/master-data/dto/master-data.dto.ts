@@ -7,10 +7,12 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   Max,
   Min,
+  ValidateIf,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 
 // --- Item Category ---
 export class CreateItemCategoryDto {
@@ -162,58 +164,28 @@ export class UpdateSupplierDto {
 export class CreateProcurementItemDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(50)
   code: string;
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(200)
   name: string;
 
   @IsUUID()
   categoryId: string;
 
-  @IsOptional()
-  @IsString()
-  unit?: string;
-
-  @IsOptional()
-  @IsBoolean()
-  isCriticalToProduction?: boolean;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(5)
-  productionImpactScore?: number;
-
-  @IsOptional()
-  @IsUUID()
-  primarySupplierId?: string;
-
-  @IsOptional()
-  @IsString()
-  status?: string;
-}
-
-export class UpdateProcurementItemDto {
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
   @IsNotEmpty()
-  name?: string;
-
-  @IsOptional()
-  @IsUUID()
-  categoryId?: string;
-
-  @IsOptional()
-  @IsString()
+  @MaxLength(50)
   unit?: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsBoolean()
   isCriticalToProduction?: boolean;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @Type(() => Number)
   @IsInt()
   @Min(1)
@@ -224,8 +196,49 @@ export class UpdateProcurementItemDto {
   @IsUUID()
   primarySupplierId?: string | null;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(30)
+  status?: string;
+}
+
+export class UpdateProcurementItemDto {
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  name?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsUUID()
+  categoryId?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(50)
+  unit?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isCriticalToProduction?: boolean;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  productionImpactScore?: number;
+
+  @IsOptional()
+  @IsUUID()
+  primarySupplierId?: string | null;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(30)
   status?: string;
 }
 
@@ -236,37 +249,90 @@ export class CreateSpendForecastDto {
 
   @IsOptional()
   @IsUUID()
-  supplierId?: string;
+  supplierId?: string | null;
 
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
+  @MaxLength(20)
   period: string;
 
-  @Type(() => Number)
-  @IsNumber()
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   unitPrice: number;
 
-  @Type(() => Number)
-  @IsNumber()
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   annualQuantity: number;
 
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   logisticsCost?: number;
 
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   forecastQuantity?: number;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(10)
   currency?: string;
+}
+
+export class UpdateSpendForecastDto {
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsUUID()
+  itemId?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(20)
+  period?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  unitPrice?: number;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  annualQuantity?: number;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  logisticsCost?: number;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(10)
+  currency?: string;
+
+  @IsOptional()
+  @IsUUID()
+  supplierId?: string | null;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  forecastQuantity?: number;
 }
 
 // --- Supply Risk Assessment ---
@@ -274,24 +340,25 @@ export class CreateSupplyRiskDto {
   @IsUUID()
   itemId: string;
 
-  @Type(() => Number)
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
   @IsInt()
   @Min(1)
+  @Max(2147483647)
   supplierCount: number;
 
-  @Type(() => Number)
-  @IsNumber()
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   @Max(100)
   dependencyRate: number;
 
-  @Type(() => Number)
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
   @IsInt()
   @Min(1)
   @Max(5)
   marketVolatilityScore: number;
 
-  @Type(() => Number)
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
   @IsInt()
   @Min(1)
   @Max(5)
@@ -300,4 +367,42 @@ export class CreateSupplyRiskDto {
   @IsOptional()
   @IsString()
   notes?: string;
+}
+
+export class UpdateSupplyRiskDto {
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsUUID()
+  itemId?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
+  @IsInt()
+  @Min(1)
+  @Max(2147483647)
+  supplierCount?: number;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  @Max(100)
+  dependencyRate?: number;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  marketVolatilityScore?: number;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @Transform(({ value }) => (value === '' || value === null || value === undefined ? value : Number(value)))
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  leadTimeRiskScore?: number;
+
+  @ValidateIf((_object, value) => value !== undefined && value !== null)
+  @IsString()
+  notes?: string | null;
 }

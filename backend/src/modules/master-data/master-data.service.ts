@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -18,9 +19,44 @@ import {
   CreateSupplyRiskDto,
   UpdateItemCategoryDto,
   UpdateProcurementItemDto,
+  UpdateSpendForecastDto,
+  UpdateSupplyRiskDto,
   UpdateSupplierDto,
 } from './dto/master-data.dto';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
+
+const MAX_STORED_SPEND = 1e16;
+
+function calculateTotalSpend(
+  unitPrice: number,
+  annualQuantity: number,
+  logisticsCost: number,
+): number {
+  const totalSpend = unitPrice * annualQuantity + logisticsCost;
+  if (
+    [unitPrice, annualQuantity, logisticsCost, totalSpend].some(
+      (value) => !Number.isFinite(value) || value < 0 || value >= MAX_STORED_SPEND,
+    )
+  ) {
+    throw new BadRequestException('Tổng chi tiêu vượt quá giới hạn lưu trữ.');
+  }
+  return Number(totalSpend.toFixed(2));
+}
+
+function calculateOverallRiskScore(
+  dependencyRate: number,
+  marketVolatilityScore: number,
+  leadTimeRiskScore: number,
+): number {
+  const dependencyScore = 1 + (dependencyRate / 100) * 4;
+  return Number(
+    (
+      dependencyScore * 0.4 +
+      marketVolatilityScore * 0.3 +
+      leadTimeRiskScore * 0.3
+    ).toFixed(2),
+  );
+}
 
 @Injectable()
 export class MasterDataService {
@@ -129,6 +165,18 @@ export class MasterDataService {
     const exists = await this.itemRepo.findOne({ where: { code } });
     if (exists) throw new ConflictException(`Mã hàng hóa "${code}" đã tồn tại`);
 
+    const category = await this.categoryRepo.findOne({
+      where: { id: dto.categoryId },
+    });
+    if (!category) throw new NotFoundException('Không tìm thấy nhóm hàng');
+
+    if (dto.primarySupplierId) {
+      const supplier = await this.supplierRepo.findOne({
+        where: { id: dto.primarySupplierId },
+      });
+      if (!supplier) throw new NotFoundException('Không tìm thấy nhà cung cấp');
+    }
+
     const saved = await this.itemRepo.save(this.itemRepo.create({ ...dto, code }));
     await this.auditLogsService.log({
       userId: userId ?? null,
@@ -143,6 +191,20 @@ export class MasterDataService {
   async updateItem(id: string, dto: UpdateProcurementItemDto, userId?: string) {
     const item = await this.itemRepo.findOne({ where: { id } });
     if (!item) throw new NotFoundException('Không tìm thấy hàng hóa');
+
+    if (dto.categoryId !== undefined) {
+      const category = await this.categoryRepo.findOne({
+        where: { id: dto.categoryId },
+      });
+      if (!category) throw new NotFoundException('Không tìm thấy nhóm hàng');
+    }
+
+    if (dto.primarySupplierId) {
+      const supplier = await this.supplierRepo.findOne({
+        where: { id: dto.primarySupplierId },
+      });
+      if (!supplier) throw new NotFoundException('Không tìm thấy nhà cung cấp');
+    }
 
     Object.assign(item, dto);
     const saved = await this.itemRepo.save(item);
@@ -169,12 +231,33 @@ export class MasterDataService {
     const item = await this.itemRepo.findOne({ where: { id: dto.itemId } });
     if (!item) throw new NotFoundException('Không tìm thấy hàng hóa');
 
+    const period = dto.period.trim();
+    if (!period) throw new BadRequestException('Kỳ dự báo không được để trống.');
+    const duplicate = await this.spendRepo.findOne({
+      where: { itemId: dto.itemId, period },
+    });
+    if (duplicate) {
+      throw new ConflictException('Đã có dự báo chi tiêu cho hàng hóa và kỳ này.');
+    }
+
+    if (dto.supplierId) {
+      const supplier = await this.supplierRepo.findOne({
+        where: { id: dto.supplierId },
+      });
+      if (!supplier) throw new NotFoundException('Không tìm thấy nhà cung cấp');
+    }
+
     const logisticsCost = dto.logisticsCost ?? 0;
-    const totalSpend = dto.unitPrice * dto.annualQuantity + logisticsCost;
+    const totalSpend = calculateTotalSpend(
+      dto.unitPrice,
+      dto.annualQuantity,
+      logisticsCost,
+    );
 
     const saved = await this.spendRepo.save(
       this.spendRepo.create({
         ...dto,
+        period,
         logisticsCost,
         totalSpend,
         forecastQuantity: dto.forecastQuantity ?? dto.annualQuantity,
@@ -190,12 +273,69 @@ export class MasterDataService {
     return saved;
   }
 
+  async updateSpendForecast(
+    id: string,
+    dto: UpdateSpendForecastDto,
+    userId?: string,
+  ) {
+    const forecast = await this.spendRepo.findOne({ where: { id } });
+    if (!forecast) throw new NotFoundException('Không tìm thấy dự báo chi tiêu');
+
+    const itemId = dto.itemId ?? forecast.itemId;
+    const item = await this.itemRepo.findOne({ where: { id: itemId } });
+    if (!item) throw new NotFoundException('Không tìm thấy hàng hóa');
+
+    const period = dto.period === undefined ? forecast.period : dto.period.trim();
+    if (!period) throw new BadRequestException('Kỳ dự báo không được để trống.');
+
+    const duplicate = await this.spendRepo.findOne({
+      where: { itemId, period },
+    });
+    if (duplicate && duplicate.id !== forecast.id) {
+      throw new ConflictException('Đã có dự báo chi tiêu cho hàng hóa và kỳ này.');
+    }
+
+    if (dto.supplierId) {
+      const supplier = await this.supplierRepo.findOne({
+        where: { id: dto.supplierId },
+      });
+      if (!supplier) throw new NotFoundException('Không tìm thấy nhà cung cấp');
+    }
+
+    const unitPrice =
+      dto.unitPrice === undefined ? Number(forecast.unitPrice) : dto.unitPrice;
+    const annualQuantity =
+      dto.annualQuantity === undefined
+        ? Number(forecast.annualQuantity)
+        : dto.annualQuantity;
+    const logisticsCost =
+      dto.logisticsCost === undefined
+        ? Number(forecast.logisticsCost)
+        : dto.logisticsCost;
+
+    Object.assign(forecast, dto, {
+      itemId,
+      period,
+      logisticsCost,
+      totalSpend: calculateTotalSpend(unitPrice, annualQuantity, logisticsCost),
+    });
+    const saved = await this.spendRepo.save(forecast);
+    await this.auditLogsService.log({
+      userId: userId ?? null,
+      action: 'UPDATE_SPEND_FORECAST',
+      entityType: 'ITEM_SPEND_FORECAST',
+      entityId: saved.id,
+      details: { itemId, period, totalSpend: saved.totalSpend },
+    });
+    return saved;
+  }
+
   // ==================== SUPPLY RISK ASSESSMENTS ====================
   findAllSupplyRisks(itemId?: string) {
     return this.riskRepo.find({
       where: itemId ? { itemId } : undefined,
       relations: ['item'],
-      order: { createdAt: 'DESC' },
+      order: { updatedAt: 'DESC', createdAt: 'DESC', id: 'DESC' },
     });
   }
 
@@ -203,15 +343,10 @@ export class MasterDataService {
     const item = await this.itemRepo.findOne({ where: { id: dto.itemId } });
     if (!item) throw new NotFoundException('Không tìm thấy hàng hóa');
 
-    // Quy đổi tỷ lệ phụ thuộc (0-100%) về thang điểm 1-5
-    const dependencyScore = 1 + (dto.dependencyRate / 100) * 4;
-    // Điểm rủi ro tổng hợp (1-5): 40% phụ thuộc + 30% biến động thị trường + 30% lead time
-    const overallRiskScore = Number(
-      (
-        dependencyScore * 0.4 +
-        dto.marketVolatilityScore * 0.3 +
-        dto.leadTimeRiskScore * 0.3
-      ).toFixed(2),
+    const overallRiskScore = calculateOverallRiskScore(
+      dto.dependencyRate,
+      dto.marketVolatilityScore,
+      dto.leadTimeRiskScore,
     );
 
     const saved = await this.riskRepo.save(
@@ -227,6 +362,53 @@ export class MasterDataService {
       entityType: 'SUPPLY_RISK_ASSESSMENT',
       entityId: saved.id,
       details: { itemId: dto.itemId, overallRiskScore },
+    });
+    return saved;
+  }
+
+  async updateSupplyRisk(
+    id: string,
+    dto: UpdateSupplyRiskDto,
+    userId?: string,
+  ) {
+    const assessment = await this.riskRepo.findOne({ where: { id } });
+    if (!assessment) {
+      throw new NotFoundException('Không tìm thấy đánh giá rủi ro cung ứng');
+    }
+
+    const itemId = dto.itemId ?? assessment.itemId;
+    const item = await this.itemRepo.findOne({ where: { id: itemId } });
+    if (!item) throw new NotFoundException('Không tìm thấy hàng hóa');
+
+    const dependencyRate =
+      dto.dependencyRate === undefined
+        ? Number(assessment.dependencyRate)
+        : dto.dependencyRate;
+    const marketVolatilityScore =
+      dto.marketVolatilityScore === undefined
+        ? assessment.marketVolatilityScore
+        : dto.marketVolatilityScore;
+    const leadTimeRiskScore =
+      dto.leadTimeRiskScore === undefined
+        ? assessment.leadTimeRiskScore
+        : dto.leadTimeRiskScore;
+
+    Object.assign(assessment, dto, {
+      itemId,
+      overallRiskScore: calculateOverallRiskScore(
+        dependencyRate,
+        marketVolatilityScore,
+        leadTimeRiskScore,
+      ),
+      assessedAt: new Date(),
+    });
+    const saved = await this.riskRepo.save(assessment);
+    await this.auditLogsService.log({
+      userId: userId ?? null,
+      action: 'UPDATE_SUPPLY_RISK',
+      entityType: 'SUPPLY_RISK_ASSESSMENT',
+      entityId: saved.id,
+      details: { itemId, overallRiskScore: saved.overallRiskScore },
     });
     return saved;
   }

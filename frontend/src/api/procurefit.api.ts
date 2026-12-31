@@ -11,6 +11,22 @@ export interface ProcureFitItem {
   supplyRisk: 'Low' | 'Medium' | 'High';
   criticality: 'Low' | 'Medium' | 'High';
 }
+type KraljicRelativeItem = Omit<ProcureFitItem, 'unit'>;
+
+export interface SwotAnalysis {
+  id: string;
+  title: string;
+  period: string;
+  strengths: string[];
+  weaknesses: string[];
+  opportunities: string[];
+  threats: string[];
+  metricsSnapshot?: Record<string, unknown> | null;
+  notes?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 const API_BASE = '/api/v1/strategy';
 const MASTER_ITEMS_URL = '/api/v1/master-data/items';
 
@@ -29,14 +45,48 @@ function normalizeRisk(v: unknown): 'Low' | 'Medium' | 'High' {
   return 'Medium';
 }
 
-async function postJson<T>(path: string, body: unknown): Promise<T> {
+function getApiErrorMessage(payload: unknown): string | undefined {
+  if (typeof payload !== 'object' || payload === null || !('message' in payload)) {
+    return undefined;
+  }
+
+  const { message } = payload;
+  if (typeof message === 'string') return message;
+  if (Array.isArray(message) && message.every((entry) => typeof entry === 'string')) {
+    return message.join('; ');
+  }
+  return undefined;
+}
+
+async function postJson<T>(
+  path: string,
+  body: unknown,
+  options: { includeErrorDetails?: boolean } = {},
+): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: 'POST',
     headers: getAuthHeaders(),
     credentials: 'include',
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`API ${path} failed: ${res.status}`);
+  if (!res.ok) {
+    const errorMessage = `API ${path} failed: ${res.status}`;
+    if (!options.includeErrorDetails) throw new Error(errorMessage);
+
+    const responseText = await res.text();
+    if (responseText) {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(responseText) as unknown;
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
+
+      const details = getApiErrorMessage(payload);
+      if (details) throw new Error(`${errorMessage}: ${details}`);
+    }
+    throw new Error(errorMessage);
+  }
   return res.json();
 }
 async function getJson<T>(path: string): Promise<T> {
@@ -71,8 +121,19 @@ export const procureFitApi = {
     }));
   },
 
-  kraljicRelative: (items: any[]) =>
-    postJson<any[]>('/kraljic/relative', { items }),
+  kraljicRelative: (items: ProcureFitItem[]) =>
+    postJson<any[]>('/kraljic/relative', {
+      items: items.map((item): KraljicRelativeItem => ({
+        code: item.code,
+        name: item.name,
+        unitPrice: item.unitPrice,
+        annualQty: item.annualQty,
+        supplierCount: item.supplierCount,
+        leadTimeDays: item.leadTimeDays,
+        supplyRisk: item.supplyRisk,
+        criticality: item.criticality,
+      })),
+    }),
   alignmentGap: (payload: { finance: any; ops: any; procurement: any }) =>
     postJson<any>('/alignment-gap', payload),
   simulateTco: (payload: any) =>
@@ -85,9 +146,13 @@ export const procureFitApi = {
   decisionGate: (payload: any) =>
     postJson<any>('/decision-gate', payload),
   // SWOT
-  getSwot: () => getJson<any[]>('/swot'),
-  generateSwot: (payload: Record<string, unknown> = {}) =>
-    postJson<any>('/swot/generate', payload),
+  getSwot: () => getJson<SwotAnalysis[]>('/swot?scope=company-wide'),
+  generateSwot: () =>
+    postJson<SwotAnalysis>(
+      '/swot/generate',
+      { title: 'Phân tích SWOT toàn doanh nghiệp' },
+      { includeErrorDetails: true },
+    ),
 
   // Sourcing Options
   getOptions: () => getJson<any[]>('/options'),

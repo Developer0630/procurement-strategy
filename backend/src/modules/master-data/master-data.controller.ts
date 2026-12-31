@@ -26,6 +26,8 @@ import {
   CreateSupplyRiskDto,
   UpdateItemCategoryDto,
   UpdateProcurementItemDto,
+  UpdateSpendForecastDto,
+  UpdateSupplyRiskDto,
   UpdateSupplierDto,
 } from './dto/master-data.dto';
 
@@ -124,6 +126,16 @@ private readonly masterDataImportService: MasterDataImportService,
     return this.masterDataService.createSpendForecast(dto, req.user?.sub);
   }
 
+  @Patch('spend-forecasts/:id')
+  @Roles(...WRITE_ROLES)
+  updateSpendForecast(
+    @Param('id') id: string,
+    @Body() dto: UpdateSpendForecastDto,
+    @Req() req: { user?: { sub?: string } },
+  ) {
+    return this.masterDataService.updateSpendForecast(id, dto, req.user?.sub);
+  }
+
   // Supply Risk Assessments
   @Get('supply-risks')
   findAllSupplyRisks(@Query('itemId') itemId?: string) {
@@ -137,6 +149,16 @@ private readonly masterDataImportService: MasterDataImportService,
     @Req() req: { user?: { sub?: string } },
   ) {
     return this.masterDataService.createSupplyRisk(dto, req.user?.sub);
+  }
+
+  @Patch('supply-risks/:id')
+  @Roles(...WRITE_ROLES)
+  updateSupplyRisk(
+    @Param('id') id: string,
+    @Body() dto: UpdateSupplyRiskDto,
+    @Req() req: { user?: { sub?: string } },
+  ) {
+    return this.masterDataService.updateSupplyRisk(id, dto, req.user?.sub);
   }
 
   // Imports (CSV / Excel)

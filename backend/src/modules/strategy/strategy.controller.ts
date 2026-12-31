@@ -32,8 +32,8 @@ export class StrategyController {
 
   // SWOT
   @Get('swot')
-  findAllSwot() {
-    return this.strategyService.findAllSwot();
+  findAllSwot(@Query('scope') scope?: string) {
+    return this.strategyService.findAllSwot(scope === 'company-wide');
   }
 
   @Post('swot/generate')
