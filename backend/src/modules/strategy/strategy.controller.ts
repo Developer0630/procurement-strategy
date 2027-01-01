@@ -93,7 +93,7 @@ computeAlignmentGap(@Body() dto: CalculateAlignmentGapDto) {
 
 @Post('tco/simulate')
 simulateTco(@Body() dto: TcoSimulateDto) {
-  return ProcureFitCalculator.computeTco(dto);
+  return this.strategyService.simulateTco(dto);
 }
 
 @Post('inventory-check')

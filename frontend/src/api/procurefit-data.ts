@@ -388,6 +388,8 @@ function describeMasterDataApiError(error: unknown): string {
 }
 
 const SAFE_VALIDATION_MESSAGES = new Set([
+  'period should not be empty',
+  'period must be shorter than or equal to 20 characters',
   'items must be an array',
   'each value in nested property items must be either object or array',
   'code must be a string',
@@ -412,6 +414,16 @@ const SAFE_VALIDATION_MESSAGES = new Set([
 
 const SAFE_NOT_FOUND_MESSAGES = new Set([
   'No Kraljic classification found for the selected item and period.',
+  'No Spend Forecast found for the selected item and period.',
+]);
+
+const SAFE_TCO_ERROR_MESSAGES = new Set([
+  'itemId and period must be provided together.',
+  'TCO requires an annual Spend Forecast period (YYYY). Monthly and quarterly periods are not converted.',
+  'Multiple Spend Forecast records exist for the selected item and period.',
+  'TCO requires a VND Spend Forecast. The selected forecast currency is not supported.',
+  'The selected Spend Forecast must have a valid unitPrice greater than zero.',
+  'The selected Spend Forecast must have a valid annualQuantity greater than zero.',
 ]);
 
 export function formatProcureFitApiError(
@@ -428,11 +440,16 @@ export function formatProcureFitApiError(
 }
 
 function safeValidationMessages(payload: unknown): string[] {
-  if (!isRecord(payload) || !Array.isArray(payload.message)) return [];
+  if (!isRecord(payload)) return [];
+  if (typeof payload.message === 'string') {
+    return SAFE_TCO_ERROR_MESSAGES.has(payload.message) ? [payload.message] : [];
+  }
+  if (!Array.isArray(payload.message)) return [];
   return payload.message
     .filter((message): message is string =>
       typeof message === 'string' && (
         SAFE_VALIDATION_MESSAGES.has(message) ||
+        /^(unitPrice|annualQty|leadTimeGlobalDays|localSharePct|localDeltaPct|leadTimeLocalDays|holdRatePct|safetyStockADays|safetyStockBDays|adminPerSupplier|downtimePerDay|probA|daysA|probB|daysB|swQa|swTrial|swAudit) must (be a number conforming to the specified constraints|not be less than 0|not be greater than (0|1|20|100))$/.test(message) ||
         /^(criteriaScores|weights)\.(price|quality|capacity|leadTime|logisticsCost|risk) must (be a number conforming to the specified constraints|not be less than 0|not be greater than 10)$/.test(message)
       ),
     )

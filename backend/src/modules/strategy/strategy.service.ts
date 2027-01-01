@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { SwotAnalysis } from './entities/swot-analysis.entity';
@@ -15,6 +15,8 @@ import {
   GenerateRecommendationsDto,
   GenerateSwotDto,
 } from './dto/strategy.dto';
+import { TcoSimulateDto } from './dto/procurefit.dto';
+import { ProcureFitCalculator } from './procurefit-calculator';
 
 const DEFAULT_WEIGHTS: OptionCriteriaScores = {
   price: 25,
@@ -51,6 +53,54 @@ export class StrategyService {
     private readonly riskRepo: Repository<SupplyRiskAssessment>,
     private readonly auditLogsService: AuditLogsService,
   ) {}
+
+  async simulateTco(dto: TcoSimulateDto) {
+    if (!dto.itemId || !dto.period) {
+      throw new BadRequestException('itemId and period must be provided together.');
+    }
+    if (!/^\d{4}$/.test(dto.period)) {
+      throw new BadRequestException(
+        'TCO requires an annual Spend Forecast period (YYYY). Monthly and quarterly periods are not converted.',
+      );
+    }
+
+    const forecasts = await this.spendRepo.find({
+      where: { itemId: dto.itemId, period: dto.period },
+    });
+    if (forecasts.length === 0) {
+      throw new NotFoundException('No Spend Forecast found for the selected item and period.');
+    }
+    if (forecasts.length > 1) {
+      throw new BadRequestException('Multiple Spend Forecast records exist for the selected item and period.');
+    }
+
+    const [forecast] = forecasts;
+    const currency = typeof forecast.currency === 'string' ? forecast.currency.trim().toUpperCase() : '';
+    if (currency !== 'VND') {
+      throw new BadRequestException(
+        'TCO requires a VND Spend Forecast. The selected forecast currency is not supported.',
+      );
+    }
+
+    const unitPrice = Number(forecast.unitPrice);
+    const annualQty = Number(forecast.annualQuantity);
+    if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+      throw new BadRequestException('The selected Spend Forecast must have a valid unitPrice greater than zero.');
+    }
+    if (!Number.isFinite(annualQty) || annualQty <= 0) {
+      throw new BadRequestException('The selected Spend Forecast must have a valid annualQuantity greater than zero.');
+    }
+
+    const result = ProcureFitCalculator.computeTco({ ...dto, unitPrice, annualQty });
+    return {
+      ...result,
+      itemId: dto.itemId,
+      period: dto.period,
+      unitPrice,
+      annualQty,
+      currency,
+    };
+  }
 
   // ==================== 1. SWOT ANALYSIS ====================
   findAllSwot(companyWideOnly = false) {

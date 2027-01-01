@@ -6,8 +6,53 @@ import {
   GenerateRecommendationsDto,
   QueryStrategyRecommendationsDto,
 } from './dto/strategy.dto';
+import { TcoSimulateDto } from './dto/procurefit.dto';
 
 describe('Strategy workflow DTO contracts', () => {
+  it('requires product and annual-period identity for TCO requests', async () => {
+    const tcoRequest = {
+      itemId: '35b8cb2b-5ffc-49f6-9059-045f10b288f2',
+      period: '2027',
+      unitPrice: 100,
+      annualQty: 365,
+      leadTimeGlobalDays: 10,
+      localSharePct: 30,
+      localDeltaPct: 4,
+      leadTimeLocalDays: 7,
+      holdRatePct: 18,
+      safetyStockADays: 20,
+      safetyStockBDays: 12,
+      adminPerSupplier: 10,
+      downtimePerDay: 10,
+      probA: 0.2,
+      daysA: 10,
+      probB: 0.1,
+      daysB: 5,
+      swQa: 1,
+      swTrial: 1,
+      swAudit: 1,
+    };
+    const valid = plainToInstance(TcoSimulateDto, tcoRequest);
+    const missingScope = plainToInstance(TcoSimulateDto, {
+      ...tcoRequest,
+      itemId: undefined,
+      period: undefined,
+    });
+
+    await expect(validate(valid)).resolves.toHaveLength(0);
+    const invalidLeadTime = plainToInstance(TcoSimulateDto, {
+      ...tcoRequest,
+      leadTimeGlobalDays: -1,
+    });
+    const leadTimeErrors = await validate(invalidLeadTime);
+    expect(leadTimeErrors.map((error) => error.property)).toContain('leadTimeGlobalDays');
+
+    const missingScopeErrors = await validate(missingScope);
+    expect(missingScopeErrors.map((error) => error.property)).toEqual(
+      expect.arrayContaining(['itemId', 'period']),
+    );
+  });
+
   it('accepts product-scoped option and recommendation requests', async () => {
     const option = plainToInstance(CreateStrategyOptionDto, {
       itemId: '35b8cb2b-5ffc-49f6-9059-045f10b288f2',

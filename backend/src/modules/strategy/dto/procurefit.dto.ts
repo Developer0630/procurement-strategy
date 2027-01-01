@@ -4,8 +4,10 @@ import {
   IsBoolean,
   IsEnum,
   IsNumber,
-  IsOptional,
   IsString,
+  IsUUID,
+  IsNotEmpty,
+  MaxLength,
   Max,
   Min,
   ValidateNested,
@@ -28,6 +30,8 @@ export class TcoSimulateDto {
   @Type(() => Number) @IsNumber() @Min(0) unitPrice: number;
   @Type(() => Number) @IsNumber() @Min(0) annualQty: number;
   @Type(() => Number) @IsNumber() @Min(0) leadTimeGlobalDays: number;
+  @IsUUID() itemId: string;
+  @IsString() @IsNotEmpty() @MaxLength(20) period: string;
 
   @Type(() => Number) @IsNumber() @Min(0) @Max(100) localSharePct: number;
   @Type(() => Number) @IsNumber() localDeltaPct: number;

@@ -56,7 +56,10 @@ function createService(databaseType: 'mysql' | 'postgres' = 'mysql') {
     log: jest.fn().mockResolvedValue(undefined),
   } as unknown as AuditLogsService;
   const itemRepository = emptyRepository<ProcurementItem>();
-  const spendRepository = emptyRepository<ItemSpendForecast>();
+  const findSpendForecasts = jest.fn().mockResolvedValue([]);
+  const spendRepository = {
+    find: findSpendForecasts,
+  } as unknown as Repository<ItemSpendForecast>;
   const riskRepository = emptyRepository<SupplyRiskAssessment>();
   const classificationRepository = {
     find: jest.fn().mockResolvedValue([]),
@@ -105,6 +108,7 @@ function createService(databaseType: 'mysql' | 'postgres' = 'mysql') {
     auditLogsService,
     itemRepository,
     spendRepository,
+    findSpendForecasts,
     riskRepository,
     classificationRepository,
     optionRepository,
@@ -113,6 +117,116 @@ function createService(databaseType: 'mysql' | 'postgres' = 'mysql') {
 }
 
 describe('StrategyService', () => {
+  describe('TCO simulation', () => {
+    const request = {
+      itemId: '4e4dcb2e-3bba-4c50-9b11-4a7b870f4c9b',
+      period: '2027',
+      unitPrice: 999,
+      annualQty: 999,
+      leadTimeGlobalDays: 10,
+      localSharePct: 0,
+      localDeltaPct: 0,
+      leadTimeLocalDays: 5,
+      holdRatePct: 10,
+      safetyStockADays: 2,
+      safetyStockBDays: 3,
+      adminPerSupplier: 7,
+      downtimePerDay: 100,
+      probA: 0.2,
+      daysA: 4,
+      probB: 0.1,
+      daysB: 3,
+      swQa: 10,
+      swTrial: 20,
+      swAudit: 30,
+    };
+
+    it('uses only the unique VND forecast for the requested item and period', async () => {
+      const { service, findSpendForecasts } = createService();
+      findSpendForecasts.mockResolvedValue([{
+        itemId: request.itemId,
+        period: request.period,
+        unitPrice: '100.00',
+        annualQuantity: '365.00',
+        currency: 'vnd',
+      }]);
+
+      const result = await service.simulateTco(request);
+
+      expect(findSpendForecasts).toHaveBeenCalledWith({
+        where: { itemId: request.itemId, period: request.period },
+      });
+      expect(result).toMatchObject({
+        status: 'available',
+        itemId: request.itemId,
+        period: request.period,
+        unitPrice: 100,
+        annualQty: 365,
+        currency: 'VND',
+      });
+      if (result.status === 'available') {
+        expect(result.scenarioA.purchaseA).toBe(36500);
+      }
+    });
+
+    it('rejects missing, duplicate, and unsupported-currency forecasts', async () => {
+      const { service, findSpendForecasts } = createService();
+
+      findSpendForecasts.mockResolvedValue([]);
+      await expect(service.simulateTco(request)).rejects.toThrow(
+        'No Spend Forecast found for the selected item and period.',
+      );
+
+      findSpendForecasts.mockResolvedValue([{ currency: 'VND' }, { currency: 'VND' }]);
+      await expect(service.simulateTco(request)).rejects.toThrow(
+        'Multiple Spend Forecast records exist for the selected item and period.',
+      );
+
+      findSpendForecasts.mockResolvedValue([{
+        unitPrice: 100,
+        annualQuantity: 365,
+        currency: 'USD',
+      }]);
+      await expect(service.simulateTco(request)).rejects.toThrow(
+        'TCO requires a VND Spend Forecast. The selected forecast currency is not supported.',
+      );
+
+      findSpendForecasts.mockResolvedValue([{
+        unitPrice: 0,
+        annualQuantity: 365,
+        currency: 'VND',
+      }]);
+      await expect(service.simulateTco(request)).rejects.toThrow(
+        'The selected Spend Forecast must have a valid unitPrice greater than zero.',
+      );
+
+      findSpendForecasts.mockResolvedValue([{
+        unitPrice: 100,
+        annualQuantity: 0,
+        currency: 'VND',
+      }]);
+      await expect(service.simulateTco(request)).rejects.toThrow(
+        'The selected Spend Forecast must have a valid annualQuantity greater than zero.',
+      );
+    });
+
+    it('requires an annual period and refuses to convert month or quarter forecasts', async () => {
+      const { service, findSpendForecasts } = createService();
+
+      await expect(service.simulateTco({ ...request, itemId: '' })).rejects.toThrow(
+        'itemId and period must be provided together.',
+      );
+      await expect(service.simulateTco({ ...request, period: '2027-Q1' })).rejects.toThrow(
+        'TCO requires an annual Spend Forecast period (YYYY). Monthly and quarterly periods are not converted.',
+      );
+      await expect(service.simulateTco({ ...request, period: '2027-01' })).rejects.toThrow(
+        'TCO requires an annual Spend Forecast period (YYYY). Monthly and quarterly periods are not converted.',
+      );
+
+      expect(findSpendForecasts).not.toHaveBeenCalled();
+    });
+  });
+
   it('creates once, then updates the same report on later generations', async () => {
     const {
       service,

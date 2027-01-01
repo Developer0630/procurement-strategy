@@ -850,21 +850,14 @@ export default function ProcureFitPage() {
                     />
                 )}
                 {activeTab === 'tco' && (
-                    selectedItem && hasOperationalInputs(selectedItem) ? (
+                    selectedItem ? (
                         <TcoSimulatorTab
-                            defaultItem={{
-                                code: selectedItem.code,
-                                name: selectedItem.name,
-                                unitPrice: selectedItem.unitPrice,
-                                annualQty: selectedItem.annualQty,
-                                leadTimeDays: selectedItem.leadTimeDays,
-                            }}
+                            item={selectedItem}
+                            period={analysisPeriod}
                         />
                     ) : (
                         <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
-                            {!analysisPeriod
-                                ? 'Chọn kỳ Spend Forecast để tải đầu vào TCO.'
-                                : 'TCO cần đơn giá, số lượng năm và lead time hợp lệ cho mặt hàng đang chọn.'}
+                            Chưa có sản phẩm để mở TCO.
                         </p>
                     )
                 )}

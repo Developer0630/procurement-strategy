@@ -31,6 +31,71 @@ export interface SwotAnalysis {
   updatedAt: string;
 }
 
+export interface TcoSimulationRequest {
+  itemId: string;
+  period: string;
+  unitPrice: number;
+  annualQty: number;
+  leadTimeGlobalDays: number;
+  localSharePct: number;
+  localDeltaPct: number;
+  leadTimeLocalDays: number;
+  holdRatePct: number;
+  safetyStockADays: number;
+  safetyStockBDays: number;
+  adminPerSupplier: number;
+  downtimePerDay: number;
+  probA: number;
+  daysA: number;
+  probB: number;
+  daysB: number;
+  swQa: number;
+  swTrial: number;
+  swAudit: number;
+}
+
+export interface TcoScenarioResult {
+  purchaseA: number;
+  holdingA: number;
+  adminA: number;
+  riskA: number;
+  tcoA: number;
+}
+
+export interface TcoSimulationAvailableResponse {
+  status: 'available';
+  itemId: string;
+  period: string;
+  unitPrice: number;
+  annualQty: number;
+  currency: string;
+  scenarioA: TcoScenarioResult;
+  scenarioB: {
+    purchaseB: number;
+    holdingB: number;
+    adminB: number;
+    riskB: number;
+    tcoB: number;
+  };
+  switchingCost: number;
+  netDelta: number;
+  premiumPct: number | null;
+  paybackMonths: number | null;
+  beLocalPremiumPct: number | null;
+  beDowntimeDay: number | null;
+}
+
+export interface TcoSimulationUnavailableResponse {
+  status: 'unavailable';
+  reason: string;
+  itemId?: string;
+  period?: string;
+}
+
+export type TcoSimulationResponse =
+  | TcoSimulationAvailableResponse
+  | TcoSimulationUnavailableResponse;
+
 const API_BASE = '/api/v1/strategy';
 
 function getAuthHeaders(): Record<string, string> {
@@ -91,8 +156,8 @@ export const procureFitApi = {
     postJson<KraljicRelativeResult[]>('/kraljic/relative', { items }, { includeErrorDetails: true }),
   alignmentGap: (payload: { finance: any; ops: any; procurement: any }) =>
     postJson<any>('/alignment-gap', payload),
-  simulateTco: (payload: any) =>
-    postJson<any>('/tco/simulate', payload),
+  simulateTco: (payload: TcoSimulationRequest) =>
+    postJson<TcoSimulationResponse>('/tco/simulate', payload, { includeErrorDetails: true }),
   inventoryCheck: (payload: {
     annualQty: number;
     leadTimeGlobalDays: number;

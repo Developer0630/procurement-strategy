@@ -96,6 +96,12 @@ export class ProcureFitCalculator {
   // 3. TCO, Switching Cost & Điểm hòa vốn
   static computeTco(dto: TcoSimulateDto) {
     const Q = dto.annualQty;
+    if (Q <= 0) {
+      return { status: 'unavailable' as const, reason: 'annualQty must be greater than zero.' };
+    }
+    if (dto.unitPrice <= 0) {
+      return { status: 'unavailable' as const, reason: 'unitPrice must be greater than zero.' };
+    }
     const D = Q / 365;
     const pGlobal = dto.unitPrice;
     const pLocal = pGlobal * (1 + dto.localDeltaPct / 100);
@@ -114,7 +120,7 @@ export class ProcureFitCalculator {
     const purchaseB = Q * (1 - alpha) * pGlobal + Q * alpha * pLocal;
     const avgLtB =
       (1 - alpha) * dto.leadTimeGlobalDays + alpha * dto.leadTimeLocalDays;
-    const avgPriceB = Q > 0 ? purchaseB / Q : pGlobal;
+    const avgPriceB = purchaseB / Q;
     const holdingB =
       (avgLtB + dto.safetyStockBDays) * D * avgPriceB * holdRate;
     const adminB = 2 * dto.adminPerSupplier;
@@ -123,33 +129,43 @@ export class ProcureFitCalculator {
 
     const switchingCost = dto.swQa + dto.swTrial + dto.swAudit;
     const netDelta = tcoB - tcoA;
-    const premiumPct = tcoA > 0 ? (netDelta / tcoA) * 100 : 0;
+    const premiumPct = tcoA !== 0 ? (netDelta / tcoA) * 100 : null;
     const paybackMonths =
       netDelta < 0 ? Number(((switchingCost / Math.abs(netDelta)) * 12).toFixed(1)) : null;
 
     const otherSaving = holdingA - holdingB + (adminA - adminB) + (riskA - riskB);
-    const beLocalPremiumPct =
-      Q * alpha > 0 && pGlobal > 0
-        ? Number((((otherSaving / (Q * alpha)) / pGlobal) * 100).toFixed(2))
+    const beLocalPremium =
+      Q * alpha !== 0
+        ? ((otherSaving / (Q * alpha)) / pGlobal) * 100
         : null;
 
     const nonRiskDiff =
       purchaseB - purchaseA + (holdingB - holdingA) + (adminB - adminA);
     const outageReduction = dto.probA * dto.daysA - dto.probB * dto.daysB;
-    const beDowntimeDay =
-      outageReduction > 0 && nonRiskDiff > 0
-        ? Math.round(nonRiskDiff / outageReduction)
-        : null;
+    const beDowntime =
+      outageReduction !== 0 ? nonRiskDiff / outageReduction : null;
+
+    const calculatedValues = [
+      purchaseA, holdingA, adminA, riskA, tcoA,
+      purchaseB, holdingB, adminB, riskB, tcoB,
+      switchingCost, netDelta, beLocalPremium, beDowntime,
+      ...(premiumPct === null ? [] : [premiumPct]),
+      ...(paybackMonths === null ? [] : [paybackMonths]),
+    ];
+    if (!calculatedValues.every((value) => value === null || Number.isFinite(value))) {
+      return { status: 'unavailable' as const, reason: 'The inputs do not produce finite TCO results.' };
+    }
 
     return {
+      status: 'available' as const,
       scenarioA: { purchaseA, holdingA, adminA, riskA, tcoA },
       scenarioB: { purchaseB, holdingB, adminB, riskB, tcoB },
       switchingCost,
       netDelta,
-      premiumPct: Number(premiumPct.toFixed(2)),
+      premiumPct: premiumPct === null ? null : Number(premiumPct.toFixed(2)),
       paybackMonths,
-      beLocalPremiumPct,
-      beDowntimeDay,
+      beLocalPremiumPct: beLocalPremium === null ? null : Number(beLocalPremium.toFixed(2)),
+      beDowntimeDay: beDowntime === null ? null : Math.round(beDowntime),
     };
   }
 
