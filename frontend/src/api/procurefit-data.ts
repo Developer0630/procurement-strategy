@@ -402,6 +402,16 @@ const SAFE_VALIDATION_MESSAGES = new Set([
   'leadTimeDays must not be less than 0',
   'criticality must be one of the following values: High, Medium, Low',
   'supplyRisk must be one of the following values: High, Medium, Low',
+  'name should not be empty',
+  'name must be a string',
+  'sourcingType must be one of the following values: SINGLE_SOURCE, MULTI_SOURCE, DOMESTIC, INTERNATIONAL, HYBRID',
+  'itemId must be a UUID',
+  'period must be a string',
+  'swotAnalysisId must be a UUID',
+]);
+
+const SAFE_NOT_FOUND_MESSAGES = new Set([
+  'No Kraljic classification found for the selected item and period.',
 ]);
 
 export function formatProcureFitApiError(
@@ -409,7 +419,11 @@ export function formatProcureFitApiError(
   status: number,
   payload: unknown,
 ): string {
-  const details = status === 400 ? safeValidationMessages(payload) : [];
+  const details = status === 400
+    ? safeValidationMessages(payload)
+    : status === 404
+      ? safeNotFoundMessages(payload)
+      : [];
   return `API ${endpoint} failed: HTTP ${status}.${details.length > 0 ? ` ${details.join('; ')}` : ''}`;
 }
 
@@ -417,7 +431,15 @@ function safeValidationMessages(payload: unknown): string[] {
   if (!isRecord(payload) || !Array.isArray(payload.message)) return [];
   return payload.message
     .filter((message): message is string =>
-      typeof message === 'string' && SAFE_VALIDATION_MESSAGES.has(message),
+      typeof message === 'string' && (
+        SAFE_VALIDATION_MESSAGES.has(message) ||
+        /^(criteriaScores|weights)\.(price|quality|capacity|leadTime|logisticsCost|risk) must (be a number conforming to the specified constraints|not be less than 0|not be greater than 10)$/.test(message)
+      ),
     )
     .slice(0, 8);
+}
+
+function safeNotFoundMessages(payload: unknown): string[] {
+  if (!isRecord(payload) || typeof payload.message !== 'string') return [];
+  return SAFE_NOT_FOUND_MESSAGES.has(payload.message) ? [payload.message] : [];
 }

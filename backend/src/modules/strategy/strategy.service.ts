@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import { SwotAnalysis } from './entities/swot-analysis.entity';
@@ -367,8 +367,13 @@ export class StrategyService {
   }
 
   // ==================== 4. RECOMMENDATIONS ====================
-  findAllRecommendations() {
+  findAllRecommendations(itemId?: string, period?: string) {
+    const where = {
+      ...(itemId !== undefined ? { itemId } : {}),
+      ...(period !== undefined ? { period } : {}),
+    };
     return this.recRepo.find({
+      where: Object.keys(where).length > 0 ? where : undefined,
       relations: ['item', 'swotAnalysis', 'selectedOption'],
       order: { createdAt: 'DESC' },
     });
@@ -377,9 +382,21 @@ export class StrategyService {
   async generateRecommendations(dto: GenerateRecommendationsDto, userId?: string) {
     const period = dto.period ?? '2026-Q4';
     const [classifications, options] = await Promise.all([
-      this.kraljicRepo.find({ where: { period }, relations: ['item'] }),
-      this.optionRepo.find({ order: { weightedScore: 'DESC' } }),
+      this.kraljicRepo.find({
+        where: dto.itemId ? { period, itemId: dto.itemId } : { period },
+        relations: ['item'],
+      }),
+      this.optionRepo.find({
+        where: dto.itemId ? { itemId: dto.itemId } : undefined,
+        order: { weightedScore: 'DESC' },
+      }),
     ]);
+
+    if (dto.itemId && classifications.length === 0) {
+      throw new NotFoundException(
+        'No Kraljic classification found for the selected item and period.',
+      );
+    }
 
     const templates: Record<
       KraljicQuadrant,
@@ -422,6 +439,7 @@ export class StrategyService {
 
       return this.recRepo.create({
         itemId: cls.itemId,
+        period,
         swotAnalysisId: dto.swotAnalysisId ?? null,
         selectedOptionId: matchedOption?.id ?? null,
         quadrant: cls.quadrant,
@@ -440,7 +458,7 @@ export class StrategyService {
       userId: userId ?? null,
       action: 'GENERATE_RECOMMENDATIONS',
       entityType: 'STRATEGY_RECOMMENDATION',
-      details: { period, generatedCount: saved.length },
+      details: { period, itemId: dto.itemId ?? null, generatedCount: saved.length },
     });
 
     return saved;

@@ -1,6 +1,29 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, XCircle, ShieldAlert } from 'lucide-react';
 import { procureFitApi } from '../../api/procurefit.api';
+import type {
+  OptionCriteriaScores,
+  StrategyOption,
+  StrategyRecommendation,
+} from '../../api/strategy';
+import {
+  filterStrategyRecordsForItem,
+  getStrategyRecommendationsForScope,
+  isCompleteOptionCriteriaScores,
+  isStrategySourcingType,
+  LatestRequestSequence,
+  OPTION_CRITERIA_KEYS,
+  STRATEGY_SOURCING_TYPES,
+} from '../../api/strategy-gate-data';
+
+const CRITERIA_LABELS: Record<keyof OptionCriteriaScores, string> = {
+  price: 'Giá',
+  quality: 'Chất lượng',
+  capacity: 'Năng lực',
+  leadTime: 'Lead time',
+  logisticsCost: 'Chi phí logistics',
+  risk: 'Rủi ro',
+};
 
 interface InventoryCheckResult {
   daily: number;
@@ -24,9 +47,18 @@ interface DecisionGateResult {
 
 export function StrategyGateTab({
   defaultItem,
+  period,
   hasNoAlignmentConflict,
 }: {
-  defaultItem: { code: string; name: string; unitPrice: number; annualQty: number; leadTimeDays: number };
+  defaultItem: {
+    id: string;
+    code: string;
+    name: string;
+    unitPrice: number;
+    annualQty: number;
+    leadTimeDays: number;
+  };
+  period: string;
   hasNoAlignmentConflict: boolean;
 }) {
   const [currentStock, setCurrentStock] = useState(11000);
@@ -34,64 +66,153 @@ export function StrategyGateTab({
   const [hasAcceptedSourcedOT, setHasAcceptedSourcedOT] = useState(true);
   const [inv, setInv] = useState<InventoryCheckResult | null>(null);
   const [gate, setGate] = useState<DecisionGateResult | null>(null);
-  const [options, setOptions] = useState<any[]>([]);
-  const [recs, setRecs] = useState<any[]>([]);
-  const [genRecs, setGenRecs] = useState(false);
+  const [options, setOptions] = useState<StrategyOption[]>([]);
+  const [recommendationData, setRecommendationData] =
+    useState<{ itemId: string; period: string; records: StrategyRecommendation[] } | null>(null);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
+  const [recommendationsError, setRecommendationsError] = useState<string | null>(null);
+  const [loadingOptions, setLoadingOptions] = useState(true);
+  const [loadingRecommendations, setLoadingRecommendations] = useState(true);
+  const [generatingScope, setGeneratingScope] = useState<{ key: string } | null>(null);
   const [showOptionForm, setShowOptionForm] = useState(false);
   const [newOptName, setNewOptName] = useState('');
-  const [newOptDesc, setNewOptDesc] = useState('');
+  const [newOptSourcingType, setNewOptSourcingType] =
+    useState<StrategyOption['sourcingType'] | ''>('');
+  const [newOptScores, setNewOptScores] = useState<Partial<OptionCriteriaScores>>({});
+  const [newOptPros, setNewOptPros] = useState('');
+  const [newOptCons, setNewOptCons] = useState('');
+  const [newOptRiskNotes, setNewOptRiskNotes] = useState('');
   const [savingOpt, setSavingOpt] = useState(false);
+  const requestSequence = useRef(new LatestRequestSequence());
+  const generationSequence = useRef(0);
+  const scopeKey = JSON.stringify([defaultItem.id, period]);
+  const currentScopeKey = useRef(scopeKey);
+  currentScopeKey.current = scopeKey;
+  const recs = getStrategyRecommendationsForScope(
+    recommendationData,
+    defaultItem.id,
+    period,
+  );
+  const genRecs = generatingScope?.key === scopeKey;
 
-  const handleCreateOption = (e: React.FormEvent) => {
+  const loadStrategyData = useCallback(async () => {
+    const request = requestSequence.current.begin();
+    const requestItemId = defaultItem.id;
+    const requestPeriod = period;
+    setOptions([]);
+    setRecommendationData({
+      itemId: requestItemId,
+      period: requestPeriod,
+      records: [],
+    });
+    setOptionsError(null);
+    setRecommendationsError(null);
+    setLoadingOptions(true);
+    setLoadingRecommendations(true);
+
+    const [optionsResult, recommendationsResult] = await Promise.allSettled([
+      procureFitApi.getOptions(requestItemId),
+      procureFitApi.getRecommendations(requestItemId, requestPeriod),
+    ]);
+    if (!requestSequence.current.isCurrent(request)) return;
+
+    if (optionsResult.status === 'fulfilled') {
+      setOptions(filterStrategyRecordsForItem(optionsResult.value, defaultItem.id));
+    } else {
+      setOptionsError(errorMessage(optionsResult.reason, 'Không thể tải phương án sourcing.'));
+    }
+    if (recommendationsResult.status === 'fulfilled') {
+      setRecommendationData({
+        itemId: requestItemId,
+        period: requestPeriod,
+        records: getStrategyRecommendationsForScope(
+          { itemId: requestItemId, period: requestPeriod, records: recommendationsResult.value },
+          requestItemId,
+          requestPeriod,
+        ),
+      });
+    } else {
+      setRecommendationsError(
+        errorMessage(recommendationsResult.reason, 'Không thể tải đề xuất chiến lược.'),
+      );
+    }
+
+    setLoadingOptions(false);
+    setLoadingRecommendations(false);
+  }, [defaultItem.id, period]);
+
+  const loadStrategyDataRef = useRef(loadStrategyData);
+  loadStrategyDataRef.current = loadStrategyData;
+
+  useEffect(() => {
+    void loadStrategyData();
+    return () => requestSequence.current.invalidate();
+  }, [loadStrategyData]);
+
+  const handleCreateOption = async (e: React.FormEvent) => {
     e.preventDefault();
-    const title = newOptName.trim();
-    if (!title) return;
+    const name = newOptName.trim();
+    if (
+      !name ||
+      !newOptSourcingType ||
+      !isCompleteOptionCriteriaScores(newOptScores)
+    ) {
+      setOptionsError('Nhập tên, loại nguồn cung và đủ 6 tiêu chí (0–10) trước khi lưu.');
+      return;
+    }
 
     setSavingOpt(true);
-    const payload = {
-      itemCode: defaultItem.code,
-      name: title,
-      title,
-      description: newOptDesc.trim(),
-      rationale: newOptDesc.trim(),
-      status: 'ACCEPTED',
-    };
-
-    const api = procureFitApi as any;
-    if (typeof api.createOption === 'function') {
-      api
-        .createOption(payload)
-        .then(() => {
-          setNewOptName('');
-          setNewOptDesc('');
-          setShowOptionForm(false);
-          loadStrategyData();
-        })
-        .catch((err: any) => console.error('Create option error:', err))
-        .finally(() => setSavingOpt(false));
-    } else {
-      // Fallback local nếu procurefit.api.ts chưa khai báo createOption
-      setOptions((prev) => [{ id: `local-${Date.now()}`, ...payload }, ...prev]);
+    setOptionsError(null);
+    try {
+      await procureFitApi.createOption({
+        itemId: defaultItem.id,
+        name,
+        sourcingType: newOptSourcingType,
+        criteriaScores: newOptScores,
+        ...(newOptPros.trim() ? { pros: newOptPros.trim() } : {}),
+        ...(newOptCons.trim() ? { cons: newOptCons.trim() } : {}),
+        ...(newOptRiskNotes.trim() ? { riskNotes: newOptRiskNotes.trim() } : {}),
+      });
       setNewOptName('');
-      setNewOptDesc('');
+      setNewOptSourcingType('');
+      setNewOptScores({});
+      setNewOptPros('');
+      setNewOptCons('');
+      setNewOptRiskNotes('');
       setShowOptionForm(false);
+      await loadStrategyDataRef.current();
+    } catch (error) {
+      setOptionsError(errorMessage(error, 'Không thể lưu phương án sourcing.'));
+    } finally {
       setSavingOpt(false);
     }
   };
-  const loadStrategyData = () => {
-    procureFitApi
-      .getOptions()
-      .then((raw) => setOptions(Array.isArray(raw) ? raw : ((raw as any)?.data ?? [])))
-      .catch((err) => console.warn('Options API error:', err));
-    procureFitApi
-      .getRecommendations()
-      .then((raw) => setRecs(Array.isArray(raw) ? raw : ((raw as any)?.data ?? [])))
-      .catch((err) => console.warn('Recommendations API error:', err));
-  };
 
-  useEffect(() => {
-    loadStrategyData();
-  }, [defaultItem.code]);
+  const handleGenerateRecommendations = async () => {
+    if (!period) {
+      setRecommendationsError('Chọn kỳ Spend Forecast trước khi sinh đề xuất.');
+      return;
+    }
+    const request = ++generationSequence.current;
+    const requestScopeKey = scopeKey;
+    setGeneratingScope({ key: requestScopeKey });
+    setRecommendationsError(null);
+    try {
+      await procureFitApi.generateRecommendations({
+        itemId: defaultItem.id,
+        period,
+      });
+      if (currentScopeKey.current === requestScopeKey) {
+        await loadStrategyDataRef.current();
+      }
+    } catch (error) {
+      if (currentScopeKey.current === requestScopeKey) {
+        setRecommendationsError(errorMessage(error, 'Không thể tạo đề xuất chiến lược.'));
+      }
+    } finally {
+      if (generationSequence.current === request) setGeneratingScope(null);
+    }
+  };
   useEffect(() => {
     const t = setTimeout(() => {
       procureFitApi
@@ -252,6 +373,12 @@ export function StrategyGateTab({
             </button>
           </div>
 
+          {optionsError && (
+            <p role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-700">
+              {optionsError}
+            </p>
+          )}
+
           {showOptionForm && (
             <form
               onSubmit={handleCreateOption}
@@ -259,16 +386,76 @@ export function StrategyGateTab({
             >
               <input
                 type="text"
+                required
                 value={newOptName}
                 onChange={(e) => setNewOptName(e.target.value)}
-                placeholder="Tên phương án (vd: Dual Sourcing 70/30 với NCC nội địa)"
+                aria-label="Tên phương án"
+                placeholder="Tên phương án"
                 className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              />
+              <select
+                required
+                value={newOptSourcingType}
+                aria-label="Loại nguồn cung"
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setNewOptSourcingType(isStrategySourcingType(value) ? value : '');
+                }}
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="">Chọn loại nguồn cung</option>
+                {STRATEGY_SOURCING_TYPES.map((type) => (
+                  <option key={type} value={type}>{type.replaceAll('_', ' ')}</option>
+                ))}
+              </select>
+              <fieldset className="grid grid-cols-2 gap-2">
+                <legend className="col-span-2 text-xs font-semibold text-slate-700">
+                  Điểm tiêu chí (0–10)
+                </legend>
+                {OPTION_CRITERIA_KEYS.map((key) => (
+                  <label key={key} className="space-y-1 text-xs text-slate-600">
+                    <span>{CRITERIA_LABELS[key]}</span>
+                    <input
+                      type="number"
+                      required
+                      min={0}
+                      max={10}
+                      step={1}
+                      value={newOptScores[key] ?? ''}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setNewOptScores((previous) => ({
+                          ...previous,
+                          [key]: value === '' ? undefined : Number(value),
+                        }));
+                      }}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                    />
+                  </label>
+                ))}
+              </fieldset>
+              <textarea
+                rows={2}
+                value={newOptPros}
+                onChange={(e) => setNewOptPros(e.target.value)}
+                aria-label="Ưu điểm"
+                placeholder="Ưu điểm (không bắt buộc)"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
               />
               <textarea
                 rows={2}
-                value={newOptDesc}
-                onChange={(e) => setNewOptDesc(e.target.value)}
-                placeholder="Mô tả / lý do lựa chọn, tác động chi phí & rủi ro..."
+                value={newOptCons}
+                onChange={(e) => setNewOptCons(e.target.value)}
+                aria-label="Nhược điểm"
+                placeholder="Nhược điểm (không bắt buộc)"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+              />
+              <textarea
+                rows={2}
+                value={newOptRiskNotes}
+                onChange={(e) => setNewOptRiskNotes(e.target.value)}
+                aria-label="Ghi chú rủi ro"
+                placeholder="Ghi chú rủi ro (không bắt buộc)"
                 className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
               />
               <div className="flex justify-end gap-2">
@@ -290,18 +477,21 @@ export function StrategyGateTab({
             </form>
           )}
 
-          {options.length === 0 ? (
+          {loadingOptions ? (
+            <p className="text-xs text-slate-500">Đang tải phương án sourcing...</p>
+          ) : options.length === 0 ? (
             <p className="text-xs text-slate-500">Chưa có phương án sourcing. Nhấn "+ Thêm phương án" để tạo mới.</p>
           ) : (
             <ul className="space-y-2 text-xs">
-              {options.slice(0, 8).map((opt, idx) => (
-                <li key={opt.id ?? idx} className="rounded-xl border border-slate-200 p-3 bg-slate-50/60">
-                  <div className="font-semibold text-slate-900">
-                    {opt.name ?? opt.title ?? opt.strategy ?? `Option ${idx + 1}`}
-                  </div>
-                  {(opt.description ?? opt.rationale) && (
-                    <p className="text-slate-600 mt-0.5">{opt.description ?? opt.rationale}</p>
-                  )}
+              {options.slice(0, 8).map((option) => (
+                <li key={option.id} className="rounded-xl border border-slate-200 p-3 bg-slate-50/60">
+                  <div className="font-semibold text-slate-900">{option.name}</div>
+                  <p className="mt-0.5 text-slate-600">
+                    {option.sourcingType.replaceAll('_', ' ')} · Điểm {option.weightedScore}
+                  </p>
+                  {option.pros && <p className="mt-0.5 text-slate-600">Ưu điểm: {option.pros}</p>}
+                  {option.cons && <p className="mt-0.5 text-slate-600">Nhược điểm: {option.cons}</p>}
+                  {option.riskNotes && <p className="mt-0.5 text-slate-600">Rủi ro: {option.riskNotes}</p>}
                 </li>
               ))}
             </ul>
@@ -314,32 +504,36 @@ export function StrategyGateTab({
               Đề xuất chiến lược ({recs.length})
             </h3>
             <button
-              onClick={() => {
-                setGenRecs(true);
-                procureFitApi
-                  .generateRecommendations({ itemCode: defaultItem.code })
-                  .then(() => loadStrategyData())
-                  .catch((err) => console.error('Generate recs error:', err))
-                  .finally(() => setGenRecs(false));
-              }}
-              disabled={genRecs}
+              type="button"
+              onClick={() => void handleGenerateRecommendations()}
+              disabled={genRecs || !period}
               className="px-2.5 py-1 rounded-lg text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-60"
             >
               {genRecs ? 'Đang tạo...' : 'Sinh đề xuất'}
             </button>
           </div>
-          {recs.length === 0 ? (
-            <p className="text-xs text-slate-500">Nhấn "Sinh đề xuất" để tạo khuyến nghị từ backend.</p>
+          {recommendationsError && (
+            <p role="alert" className="rounded-lg bg-red-50 p-3 text-xs text-red-700">
+              {recommendationsError}
+            </p>
+          )}
+          {loadingRecommendations ? (
+            <p className="text-xs text-slate-500">Đang tải đề xuất chiến lược...</p>
+          ) : recs.length === 0 ? (
+            <p className="text-xs text-slate-500">
+              {period
+                ? `Chưa có đề xuất cho mặt hàng này. Cần có phân loại Kraljic đã lưu cho kỳ ${period}.`
+                : 'Chọn kỳ Spend Forecast để tải đề xuất chiến lược.'}
+            </p>
           ) : (
             <ul className="space-y-2 text-xs">
-              {recs.slice(0, 8).map((rec, idx) => (
-                <li key={rec.id ?? idx} className="rounded-xl border border-slate-200 p-3 bg-indigo-50/40">
+              {recs.slice(0, 8).map((recommendation) => (
+                <li key={recommendation.id} className="rounded-xl border border-slate-200 p-3 bg-indigo-50/40">
                   <div className="font-semibold text-indigo-900">
-                    {rec.title ?? rec.recommendedStrategy ?? rec.action ?? `Khuyến nghị ${idx + 1}`}
+                    {recommendation.strategyTitle}
                   </div>
-                  {(rec.summary ?? rec.reason ?? rec.description) && (
-                    <p className="text-slate-700 mt-0.5">{rec.summary ?? rec.reason ?? rec.description}</p>
-                  )}
+                  <p className="mt-0.5 text-slate-700">{recommendation.rationale}</p>
+                  <p className="mt-0.5 text-slate-600">{recommendation.status}</p>
                 </li>
               ))}
             </ul>
@@ -406,12 +600,10 @@ export function StrategyGateTab({
               <p className="text-slate-400">Chưa có phương án nào được ghi nhận.</p>
             ) : (
               <ul className="list-disc pl-4 space-y-1 text-slate-700">
-                {options.slice(0, 3).map((opt, idx) => (
-                  <li key={opt.id ?? idx}>
-                    <span className="font-semibold">
-                      {opt.name ?? opt.title ?? opt.strategy ?? `Option ${idx + 1}`}
-                    </span>
-                    {(opt.description ?? opt.rationale) ? ` — ${opt.description ?? opt.rationale}` : ''}
+                {options.slice(0, 3).map((option) => (
+                  <li key={option.id}>
+                    <span className="font-semibold">{option.name}</span>
+                    {` — ${option.sourcingType.replaceAll('_', ' ')} · ${option.weightedScore}`}
                   </li>
                 ))}
               </ul>
@@ -425,12 +617,10 @@ export function StrategyGateTab({
               <p className="text-slate-400">Chưa có khuyến nghị nào được sinh.</p>
             ) : (
               <ul className="list-disc pl-4 space-y-1 text-slate-700">
-                {recs.slice(0, 3).map((rec, idx) => (
-                  <li key={rec.id ?? idx}>
-                    <span className="font-semibold">
-                      {rec.title ?? rec.recommendedStrategy ?? rec.action ?? `Khuyến nghị ${idx + 1}`}
-                    </span>
-                    {(rec.summary ?? rec.reason ?? rec.description) ? ` — ${rec.summary ?? rec.reason ?? rec.description}` : ''}
+                {recs.slice(0, 3).map((recommendation) => (
+                  <li key={recommendation.id}>
+                    <span className="font-semibold">{recommendation.strategyTitle}</span>
+                    {` — ${recommendation.rationale}`}
                   </li>
                 ))}
               </ul>
@@ -459,4 +649,8 @@ export function StrategyGateTab({
       </div>
     </div>
   );
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
 }

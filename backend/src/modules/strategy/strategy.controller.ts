@@ -15,6 +15,7 @@ import {
   CreateStrategyOptionDto,
   GenerateRecommendationsDto,
   GenerateSwotDto,
+  QueryStrategyRecommendationsDto,
 } from './dto/strategy.dto';
 import { ProcureFitCalculator } from './procurefit-calculator';
 
@@ -68,8 +69,8 @@ export class StrategyController {
 
   // Recommendations
   @Get('recommendations')
-  findAllRecommendations() {
-    return this.strategyService.findAllRecommendations();
+  findAllRecommendations(@Query() query: QueryStrategyRecommendationsDto) {
+    return this.strategyService.findAllRecommendations(query.itemId, query.period);
   }
 
   @Post('recommendations/generate')

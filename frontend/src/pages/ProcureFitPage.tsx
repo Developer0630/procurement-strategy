@@ -869,15 +869,20 @@ export default function ProcureFitPage() {
                     )
                 )}
                 {activeTab === 'strategy' && (
-                    selectedItem && hasOperationalInputs(selectedItem) ? (
+                    selectedItem &&
+                    selectedItem.id !== null &&
+                    hasOperationalInputs(selectedItem) ? (
                         <StrategyGateTab
+                            key={selectedItem.id}
                             defaultItem={{
+                                id: selectedItem.id,
                                 code: selectedItem.code,
                                 name: selectedItem.name,
                                 unitPrice: selectedItem.unitPrice,
                                 annualQty: selectedItem.annualQty,
                                 leadTimeDays: selectedItem.leadTimeDays,
                             }}
+                            period={analysisPeriod}
                             hasNoAlignmentConflict={hasNoConflict}
                         />
                     ) : (

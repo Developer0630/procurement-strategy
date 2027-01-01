@@ -1,6 +1,7 @@
 import axios from 'axios';
+import { TOKEN_KEY } from './auth.constants';
 
-export const TOKEN_KEY = 'procurement_access_token';
+export { TOKEN_KEY };
 
 export const apiClient = axios.create({
   baseURL: import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1',

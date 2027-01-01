@@ -66,12 +66,27 @@ function createService(databaseType: 'mysql' | 'postgres' = 'mysql') {
     ),
     save: jest.fn(async (records: KraljicClassification[]) => records),
   } as unknown as Repository<KraljicClassification>;
+  const optionRepository = {
+    find: jest.fn().mockResolvedValue([]),
+    create: jest.fn((input: DeepPartial<StrategyOption>) =>
+      Object.assign(new StrategyOption(), input, { id: 'new-option-id' }),
+    ),
+    save: jest.fn(async (entity: StrategyOption) => entity),
+  } as unknown as Repository<StrategyOption>;
+  const recommendationRepository = {
+    find: jest.fn().mockResolvedValue([]),
+    create: jest.fn((input: DeepPartial<StrategyRecommendation>) =>
+      Object.assign(new StrategyRecommendation(), input, { id: 'new-recommendation-id' }),
+    ),
+    save: jest.fn(async (records: StrategyRecommendation[]) => records),
+    delete: jest.fn(),
+  } as unknown as Repository<StrategyRecommendation>;
   const service = new StrategyService(
     dataSource,
     swotRepository,
     classificationRepository,
-    emptyRepository<StrategyOption>(),
-    emptyRepository<StrategyRecommendation>(),
+    optionRepository,
+    recommendationRepository,
     itemRepository,
     emptyRepository<Supplier>(),
     spendRepository,
@@ -92,10 +107,12 @@ function createService(databaseType: 'mysql' | 'postgres' = 'mysql') {
     spendRepository,
     riskRepository,
     classificationRepository,
+    optionRepository,
+    recommendationRepository,
   };
 }
 
-describe('StrategyService company-wide SWOT', () => {
+describe('StrategyService', () => {
   it('creates once, then updates the same report on later generations', async () => {
     const {
       service,
@@ -152,6 +169,150 @@ describe('StrategyService company-wide SWOT', () => {
     await service.findAllSwot();
     expect(findSwot).toHaveBeenLastCalledWith({
       order: { createdAt: 'DESC' },
+    });
+  });
+
+  describe('item-scoped strategy workflows', () => {
+    it('persists a strategy option with its selected item association', async () => {
+      const { service, optionRepository } = createService();
+
+      await service.createOption({
+        itemId: 'item-1',
+        name: 'Dual source',
+        sourcingType: 'HYBRID',
+        criteriaScores: {
+          price: 7,
+          quality: 8,
+          capacity: 6,
+          leadTime: 7,
+          logisticsCost: 6,
+          risk: 8,
+        },
+      });
+
+      expect(optionRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ itemId: 'item-1', name: 'Dual source' }),
+      );
+      expect(optionRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ itemId: 'item-1' }),
+      );
+    });
+
+    it('filters recommendation retrieval to the requested item', async () => {
+      const { service, recommendationRepository } = createService();
+
+      await service.findAllRecommendations('item-1');
+
+      expect(recommendationRepository.find).toHaveBeenCalledWith({
+        where: { itemId: 'item-1' },
+        relations: ['item', 'swotAnalysis', 'selectedOption'],
+        order: { createdAt: 'DESC' },
+      });
+    });
+
+    it('filters recommendations by both item and period, excluding other periods and legacy rows', async () => {
+      const { service, recommendationRepository } = createService();
+      const current = Object.assign(new StrategyRecommendation(), {
+        id: 'current',
+        itemId: 'item-1',
+        period: '2026-Q4',
+      });
+      const otherPeriod = Object.assign(new StrategyRecommendation(), {
+        id: 'other-period',
+        itemId: 'item-1',
+        period: '2026-Q3',
+      });
+      const legacy = Object.assign(new StrategyRecommendation(), {
+        id: 'legacy',
+        itemId: 'item-1',
+        period: null,
+      });
+      const records = [current, otherPeriod, legacy];
+      recommendationRepository.find = jest.fn().mockImplementation(
+        ({ where }: { where?: { itemId?: string; period?: string } }) =>
+          Promise.resolve(records.filter((record) =>
+            (where?.itemId === undefined || record.itemId === where.itemId) &&
+            (where?.period === undefined || record.period === where.period),
+          )),
+      );
+
+      const result = await service.findAllRecommendations('item-1', '2026-Q4');
+
+      expect(recommendationRepository.find).toHaveBeenCalledWith({
+        where: { itemId: 'item-1', period: '2026-Q4' },
+        relations: ['item', 'swotAnalysis', 'selectedOption'],
+        order: { createdAt: 'DESC' },
+      });
+      expect(result).toEqual([current]);
+    });
+
+    it('generates recommendations only for the requested item and period', async () => {
+      const {
+        service,
+        classificationRepository,
+        optionRepository,
+        recommendationRepository,
+        auditLogsService,
+      } = createService();
+      const itemOption = Object.assign(new StrategyOption(), {
+        id: 'option-1',
+        itemId: 'item-1',
+      });
+      optionRepository.find = jest.fn().mockResolvedValue([itemOption]);
+      classificationRepository.find = jest.fn().mockResolvedValue([
+        Object.assign(new KraljicClassification(), {
+          id: 'classification-1',
+          itemId: 'item-1',
+          item: { name: 'Item One' },
+          period: '2026-Q4',
+          quadrant: 'STRATEGIC',
+          impactScore: 4,
+          riskScore: 4,
+        }),
+      ]);
+
+      const recommendations = await service.generateRecommendations(
+        { itemId: 'item-1', period: '2026-Q4' },
+        'user-1',
+      );
+
+      expect(classificationRepository.find).toHaveBeenCalledWith({
+        where: { period: '2026-Q4', itemId: 'item-1' },
+        relations: ['item'],
+      });
+      expect(optionRepository.find).toHaveBeenCalledWith({
+        where: { itemId: 'item-1' },
+        order: { weightedScore: 'DESC' },
+      });
+      expect(recommendationRepository.save).toHaveBeenCalledTimes(1);
+      expect(recommendationRepository.delete).not.toHaveBeenCalled();
+      expect(recommendations).toHaveLength(1);
+      expect(recommendations[0].itemId).toBe('item-1');
+      expect(recommendations[0].period).toBe('2026-Q4');
+      expect(recommendations[0].selectedOptionId).toBe('option-1');
+      expect(recommendationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ itemId: 'item-1', period: '2026-Q4' }),
+      );
+      expect(auditLogsService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'GENERATE_RECOMMENDATIONS',
+          details: expect.objectContaining({ itemId: 'item-1', generatedCount: 1 }),
+        }),
+      );
+    });
+
+    it('preserves existing recommendations and reports a missing item classification', async () => {
+      const {
+        service,
+        classificationRepository,
+        recommendationRepository,
+      } = createService();
+      classificationRepository.find = jest.fn().mockResolvedValue([]);
+
+      await expect(
+        service.generateRecommendations({ itemId: 'item-1', period: '2026-Q4' }),
+      ).rejects.toThrow('No Kraljic classification found for the selected item and period.');
+      expect(recommendationRepository.save).not.toHaveBeenCalled();
     });
   });
 

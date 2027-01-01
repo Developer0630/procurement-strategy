@@ -19,6 +19,9 @@ export class StrategyRecommendation {
   @Column({ name: 'item_id', type: 'varchar', length: 36, nullable: true })
   itemId?: string | null;
 
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  period?: string | null;
+
   @ManyToOne(() => ProcurementItem, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'item_id' })
   item?: ProcurementItem | null;

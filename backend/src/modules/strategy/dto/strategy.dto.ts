@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  MaxLength,
   Max,
   Min,
   ValidateNested,
@@ -112,9 +113,25 @@ export class CreateStrategyOptionDto {
 export class GenerateRecommendationsDto {
   @IsOptional()
   @IsString()
+  @MaxLength(30)
   period?: string;
 
   @IsOptional()
   @IsUUID()
+  itemId?: string;
+
+  @IsOptional()
+  @IsUUID()
   swotAnalysisId?: string;
+}
+
+export class QueryStrategyRecommendationsDto {
+  @IsOptional()
+  @IsUUID()
+  itemId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  period?: string;
 }

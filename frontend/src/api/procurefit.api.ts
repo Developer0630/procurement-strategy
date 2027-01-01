@@ -1,5 +1,6 @@
 import { TOKEN_KEY } from "./client";
 import { masterDataApi } from './masterData';
+import { strategyGateApi } from './strategy-gate.api';
 import {
   loadProcureFitMasterData,
   formatProcureFitApiError,
@@ -108,13 +109,5 @@ export const procureFitApi = {
       { includeErrorDetails: true },
     ),
 
-  // Sourcing Options
-  getOptions: () => getJson<any[]>('/options'),
-  createOption: (payload: Record<string, unknown>) =>
-    postJson<any>('/options', payload),
-
-  // Recommendations
-  getRecommendations: () => getJson<any[]>('/recommendations'),
-  generateRecommendations: (payload: Record<string, unknown> = {}) =>
-    postJson<any>('/recommendations/generate', payload),
+  ...strategyGateApi,
 };
