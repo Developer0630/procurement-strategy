@@ -845,6 +845,8 @@ export default function ProcureFitPage() {
                 {activeTab === 'swot' && (
                     <SwotAlignmentTab
                         selectedCode={selectedCode}
+                        selectedItem={selectedItem}
+                        period={analysisPeriod}
                         onConflictChange={setHasNoConflict}
                         onConflictCountChange={setConflictCount}
                     />

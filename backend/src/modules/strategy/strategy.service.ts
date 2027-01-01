@@ -1,7 +1,22 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { createHash } from 'crypto';
+import { DataSource, QueryFailedError, Repository } from 'typeorm';
 import { SwotAnalysis } from './entities/swot-analysis.entity';
+import { SwotFactor } from './entities/swot-factor.entity';
+import { Source } from './entities/source.entity';
+import { SwotEvidence } from './entities/swot-evidence.entity';
+import {
+  SourceType,
+  SwotFactorOrigin,
+  SwotQuadrant,
+  SwotScope,
+} from './entities/swot.enums';
 import { KraljicClassification, KraljicQuadrant } from './entities/kraljic-classification.entity';
 import { OptionCriteriaScores, StrategyOption } from './entities/strategy-option.entity';
 import { StrategyRecommendation } from './entities/strategy-recommendation.entity';
@@ -12,8 +27,12 @@ import { SupplyRiskAssessment } from '../master-data/entities/supply-risk-assess
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import {
   CreateStrategyOptionDto,
+  CreateSourceDto,
+  CreateSwotEvidenceDto,
   GenerateRecommendationsDto,
   GenerateSwotDto,
+  QuerySourcesDto,
+  QuerySwotReportsDto,
 } from './dto/strategy.dto';
 import { TcoSimulateDto } from './dto/procurefit.dto';
 import { ProcureFitCalculator } from './procurefit-calculator';
@@ -28,7 +47,34 @@ const DEFAULT_WEIGHTS: OptionCriteriaScores = {
 };
 
 const COMPANY_WIDE_SWOT_TITLE = 'Phân tích SWOT toàn doanh nghiệp';
-const COMPANY_WIDE_SWOT_LOCK = 'procurefit:company-wide-swot';
+type SwotFactorDraft = Pick<
+  SwotFactor,
+  'quadrant' | 'content' | 'sortOrder' | 'origin' | 'provenance' | 'createdBy'
+>;
+
+const SWOT_REPORT_RELATIONS = [
+  'item',
+  'item.category',
+  'factors',
+  'factors.evidence',
+  'factors.evidence.source',
+  'factors.evidence.source.supplier',
+];
+
+function assessmentDate(value: Date | string | null | undefined): string | null {
+  if (value == null) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+function isUniqueConstraintViolation(error: unknown): boolean {
+  if (!(error instanceof QueryFailedError)) return false;
+  const driverError = error.driverError;
+  if (typeof driverError !== 'object' || driverError === null) return false;
+  const code = 'code' in driverError ? driverError.code : undefined;
+  const errno = 'errno' in driverError ? driverError.errno : undefined;
+  return code === '23505' || code === 'ER_DUP_ENTRY' || errno === 1062;
+}
 
 @Injectable()
 export class StrategyService {
@@ -37,6 +83,12 @@ export class StrategyService {
     private readonly dataSource: DataSource,
     @InjectRepository(SwotAnalysis)
     private readonly swotRepo: Repository<SwotAnalysis>,
+    @InjectRepository(SwotFactor)
+    private readonly swotFactorRepo: Repository<SwotFactor>,
+    @InjectRepository(Source)
+    private readonly sourceRepo: Repository<Source>,
+    @InjectRepository(SwotEvidence)
+    private readonly evidenceRepo: Repository<SwotEvidence>,
     @InjectRepository(KraljicClassification)
     private readonly kraljicRepo: Repository<KraljicClassification>,
     @InjectRepository(StrategyOption)
@@ -115,170 +167,617 @@ export class StrategyService {
     return this.swotRepo.find({ order: { createdAt: 'DESC' } });
   }
 
-  async generateSwot(dto: GenerateSwotDto, userId?: string) {
-    const [suppliers, items, spends, risks] = await Promise.all([
-      this.supplierRepo.find(),
-      this.itemRepo.find(),
-      this.spendRepo.find(),
-      this.riskRepo.find(),
+  findSwotReports(query: QuerySwotReportsDto) {
+    if (query.scope === SwotScope.PRODUCT && !query.itemId) {
+      throw new BadRequestException('itemId is required for PRODUCT SWOT reports.');
+    }
+    if (query.scope === SwotScope.COMPANY_WIDE && query.itemId) {
+      throw new BadRequestException('itemId must not be supplied for COMPANY_WIDE SWOT reports.');
+    }
+
+    return this.swotRepo.find({
+      where: {
+        scope: query.scope,
+        period: query.period,
+        ...(query.scope === SwotScope.PRODUCT ? { itemId: query.itemId } : {}),
+      },
+      relations: SWOT_REPORT_RELATIONS,
+      order: { createdAt: 'DESC', factors: { sortOrder: 'ASC' } },
+      withDeleted: true,
+    });
+  }
+
+  async findSources(query: QuerySourcesDto) {
+    const sources = await this.sourceRepo.find({
+      where: query.sourceType ? { sourceType: query.sourceType } : undefined,
+      relations: ['supplier'],
+      order: { createdAt: 'DESC' },
+    });
+    const term = query.search?.trim().toLocaleLowerCase();
+    return term
+      ? sources.filter((source) =>
+          [source.title, source.publisher, source.referenceCode, source.url]
+            .some((value) => value?.toLocaleLowerCase().includes(term)),
+        )
+      : sources;
+  }
+
+  async createSource(dto: CreateSourceDto, userId?: string) {
+    if (dto.sourceType === SourceType.WEBSITE && !dto.url) {
+      throw new BadRequestException('url is required for WEBSITE sources.');
+    }
+    if (dto.supplierId) {
+      const supplier = await this.supplierRepo.findOne({
+        where: { id: dto.supplierId },
+      });
+      if (!supplier) throw new NotFoundException('Không tìm thấy nhà cung cấp');
+    }
+
+    const source = await this.sourceRepo.save(
+      this.sourceRepo.create({
+        ...dto,
+        url: dto.url?.trim() || null,
+        publisher: dto.publisher?.trim() || null,
+        referenceCode: dto.referenceCode?.trim() || null,
+        createdBy: userId ?? null,
+      }),
+    );
+    await this.auditLogsService.log({
+      userId: userId ?? null,
+      action: 'CREATE_SOURCE',
+      entityType: 'SOURCE',
+      entityId: source.id,
+      details: { sourceType: source.sourceType, title: source.title },
+    });
+    return source;
+  }
+
+  async archiveSource(sourceId: string, userId?: string) {
+    const source = await this.sourceRepo.findOne({ where: { id: sourceId }, withDeleted: true });
+    if (!source) throw new NotFoundException('Không tìm thấy nguồn');
+    if (source.archivedAt) return source;
+
+    source.archivedAt = new Date();
+    const saved = await this.sourceRepo.save(source);
+    await this.auditLogsService.log({
+      userId: userId ?? null,
+      action: 'ARCHIVE_SOURCE',
+      entityType: 'SOURCE',
+      entityId: source.id,
+      details: { sourceType: source.sourceType },
+    });
+    return saved;
+  }
+
+  async findFactorEvidence(factorId: string) {
+    const factor = await this.swotFactorRepo.findOne({ where: { id: factorId } });
+    if (!factor) throw new NotFoundException('Không tìm thấy nhận định SWOT');
+    return this.evidenceRepo.find({
+      where: { factorId },
+      relations: ['source', 'source.supplier'],
+      order: { createdAt: 'ASC' },
+      withDeleted: true,
+    });
+  }
+
+  async findSourceEvidence(sourceId: string) {
+    const source = await this.sourceRepo.findOne({ where: { id: sourceId }, withDeleted: true });
+    if (!source) throw new NotFoundException('Không tìm thấy nguồn');
+    return this.evidenceRepo.find({
+      where: { sourceId },
+      relations: ['factor', 'factor.swotAnalysis'],
+      order: { createdAt: 'ASC' },
+      withDeleted: true,
+    });
+  }
+
+  async addSwotEvidence(
+    factorId: string,
+    dto: CreateSwotEvidenceDto,
+    userId?: string,
+  ) {
+    if (!userId) throw new ForbiddenException('Không xác định được người tạo liên kết evidence.');
+    const [factor, source] = await Promise.all([
+      this.swotFactorRepo.findOne({ where: { id: factorId } }),
+      this.sourceRepo.findOne({ where: { id: dto.sourceId }, withDeleted: true }),
     ]);
-
-    const avgQuality = suppliers.length
-      ? Number((suppliers.reduce((s, x) => s + Number(x.qualityScore), 0) / suppliers.length).toFixed(2))
-      : 0;
-    const avgOtd = suppliers.length
-      ? Number((suppliers.reduce((s, x) => s + Number(x.onTimeDeliveryRate), 0) / suppliers.length).toFixed(2))
-      : 0;
-    const avgLeadTime = suppliers.length
-      ? Number((suppliers.reduce((s, x) => s + Number(x.avgLeadTimeDays), 0) / suppliers.length).toFixed(1))
-      : 0;
-    const domesticCount = suppliers.filter((s) => s.isDomestic).length;
-    const intlCount = suppliers.length - domesticCount;
-    const totalSpend = Number(spends.reduce((s, x) => s + Number(x.totalSpend), 0).toFixed(2));
-    const highRiskCount = risks.filter((r) => Number(r.overallRiskScore) >= 3.5).length;
-
-    const strengths: string[] = [];
-    const weaknesses: string[] = [];
-    const opportunities: string[] = [];
-    const threats: string[] = [];
-
-    if (avgQuality >= 85) {
-      strengths.push(`Chất lượng nhà cung cấp trung bình tốt (${avgQuality}/100).`);
-    } else if (suppliers.length) {
-      weaknesses.push(`Điểm chất lượng nhà cung cấp chưa cao (${avgQuality}/100), cần siết tiêu chuẩn đầu vào.`);
+    if (!factor) throw new NotFoundException('Không tìm thấy nhận định SWOT');
+    if (!source) throw new NotFoundException('Không tìm thấy nguồn');
+    if (source.archivedAt) {
+      throw new BadRequestException('Không thể liên kết nguồn đã archive với nhận định mới.');
     }
 
-    if (avgOtd >= 90) {
-      strengths.push(`Tỷ lệ giao hàng đúng hạn ổn định (${avgOtd}%).`);
-    } else if (suppliers.length) {
-      weaknesses.push(`Tỷ lệ giao hàng đúng hạn trung bình còn thấp (${avgOtd}%).`);
-    }
+    const excerpt = dto.excerpt.trim();
+    const locator = dto.locator?.trim() || null;
+    const evidenceFingerprint = createHash('sha256')
+      .update(`${locator ?? ''}\0${excerpt}`)
+      .digest('hex');
+    const existing = await this.evidenceRepo.findOne({
+      where: { factorId, sourceId: source.id, evidenceFingerprint },
+      relations: ['source'],
+    });
+    if (existing) return existing;
 
-    if (domesticCount >= 2) {
-      strengths.push(`Có sẵn mạng lưới ${domesticCount} nhà cung cấp nội địa giúp rút ngắn thời gian phản ứng.`);
+    let evidence: SwotEvidence;
+    try {
+      evidence = await this.evidenceRepo.save(
+        this.evidenceRepo.create({
+          factorId,
+          sourceId: source.id,
+          excerpt,
+          locator,
+          evidenceFingerprint,
+          createdBy: userId,
+        }),
+      );
+    } catch (error) {
+      if (!isUniqueConstraintViolation(error)) throw error;
+      const duplicate = await this.evidenceRepo.findOne({
+        where: { factorId, sourceId: source.id, evidenceFingerprint },
+        relations: ['source'],
+      });
+      if (duplicate) return duplicate;
+      throw error;
     }
-    if (intlCount >= 1) {
-      opportunities.push(`Có thể tận dụng ${intlCount} nhà cung cấp quốc tế để tối ưu giá hoặc công nghệ.`);
-    }
-    if (items.length > 0 && spends.length > 0) {
-      opportunities.push(`Dữ liệu chi tiêu tập trung (${totalSpend.toLocaleString('vi-VN')} VND) hỗ trợ đàm phán chiết khấu theo sản lượng.`);
-    }
+    await this.auditLogsService.log({
+      userId,
+      action: 'LINK_SWOT_EVIDENCE',
+      entityType: 'SWOT_EVIDENCE',
+      entityId: evidence.id,
+      details: { factorId, sourceId: source.id },
+    });
+    return evidence;
+  }
 
-    if (avgLeadTime > 14) {
-      threats.push(`Thời gian giao hàng trung bình dài (${avgLeadTime} ngày), dễ bị ảnh hưởng khi gián đoạn vận tải.`);
+  async generateSwot(dto: GenerateSwotDto, userId?: string) {
+    const legacyRequest = dto.scope === undefined && dto.itemId === undefined;
+    const scope = dto.scope ?? SwotScope.COMPANY_WIDE;
+    if (scope === SwotScope.PRODUCT && !dto.itemId) {
+      throw new BadRequestException('itemId is required for PRODUCT SWOT generation.');
     }
-    if (highRiskCount > 0) {
-      threats.push(`Có ${highRiskCount} đánh giá rủi ro nguồn cung ở mức cao (≥ 3.5/5).`);
+    if (scope === SwotScope.COMPANY_WIDE && dto.itemId) {
+      throw new BadRequestException('itemId must not be supplied for COMPANY_WIDE SWOT generation.');
+    }
+    if (!legacyRequest && !dto.period) {
+      throw new BadRequestException('period is required for scoped SWOT generation.');
+    }
+    const period = dto.period ?? '2026-Q4';
+    const generated = scope === SwotScope.PRODUCT
+      ? await this.generateProductSwot(dto.itemId!, period)
+      : await this.generateCompanySwot(period);
+    const categories = {
+      strengths: [...generated.strengths, ...(dto.extraStrengths ?? [])],
+      weaknesses: [...generated.weaknesses, ...(dto.extraWeaknesses ?? [])],
+      opportunities: [...generated.opportunities, ...(dto.extraOpportunities ?? [])],
+      threats: [...generated.threats, ...(dto.extraThreats ?? [])],
+    };
+    const factors: SwotFactorDraft[] = [];
+    for (const [quadrant, field] of [
+      [SwotQuadrant.STRENGTHS, 'strengths'],
+      [SwotQuadrant.WEAKNESSES, 'weaknesses'],
+      [SwotQuadrant.OPPORTUNITIES, 'opportunities'],
+      [SwotQuadrant.THREATS, 'threats'],
+    ] as const) {
+      const autoFactors = generated[field];
+      const autoProvenance = generated.provenance[field];
+      const userFactors = dto[`extra${field[0].toUpperCase()}${field.slice(1)}` as
+        | 'extraStrengths'
+        | 'extraWeaknesses'
+        | 'extraOpportunities'
+        | 'extraThreats'] ?? [];
+      [...autoFactors, ...userFactors].forEach((content, sortOrder) => {
+        const isRuleGenerated = sortOrder < autoFactors.length;
+        factors.push({
+          quadrant,
+          content,
+          sortOrder,
+          origin: isRuleGenerated
+            ? SwotFactorOrigin.RULE_GENERATED
+            : SwotFactorOrigin.USER_ENTERED,
+          provenance: isRuleGenerated
+            ? autoProvenance[sortOrder] ?? null
+            : null,
+          createdBy: userId ?? null,
+        });
+      });
     }
 
     const report = {
       title: dto.title,
-      period: dto.period ?? '2026-Q4',
-      strengths: [...strengths, ...(dto.extraStrengths ?? [])],
-      weaknesses: [...weaknesses, ...(dto.extraWeaknesses ?? [])],
-      opportunities: [...opportunities, ...(dto.extraOpportunities ?? [])],
-      threats: [...threats, ...(dto.extraThreats ?? [])],
-      metricsSnapshot: {
-        supplierCount: suppliers.length,
-        itemCount: items.length,
-        domesticCount,
-        intlCount,
-        avgQuality,
-        avgOtd,
-        avgLeadTime,
-        totalSpend,
-        highRiskCount,
-      },
+      period,
+      scope,
+      itemId: scope === SwotScope.PRODUCT ? dto.itemId : null,
+      ...categories,
+      metricsSnapshot: generated.metricsSnapshot,
       notes: dto.notes ?? null,
       createdBy: userId ?? null,
     };
-    const saved = await this.saveGeneratedSwot(
-      report,
-      dto.title === COMPANY_WIDE_SWOT_TITLE,
-    );
+    const saved = await this.dataSource.transaction(async (manager) => {
+      const reportRepository = manager.getRepository(SwotAnalysis);
+      const factorRepository = manager.getRepository(SwotFactor);
+      const createdReport = await reportRepository.save(
+        reportRepository.create(report),
+      );
+      const savedFactors = factors.length
+        ? await factorRepository.save(
+            factors.map((factor) =>
+              factorRepository.create({
+                ...factor,
+                swotAnalysisId: createdReport.id,
+              }),
+            ),
+          )
+        : [];
+      createdReport.factors = savedFactors;
+      return createdReport;
+    });
 
     await this.auditLogsService.log({
       userId: userId ?? null,
       action: 'GENERATE_SWOT',
       entityType: 'SWOT_ANALYSIS',
       entityId: saved.id,
-      details: { period: saved.period, title: saved.title },
+      details: {
+        period: saved.period,
+        title: saved.title,
+        scope,
+        itemId: saved.itemId ?? null,
+        factorCount: factors.length,
+      },
     });
 
     return saved;
   }
 
-  private async saveGeneratedSwot(
-    report: Omit<SwotAnalysis, 'id' | 'createdAt' | 'updatedAt'>,
-    companyWide: boolean,
-  ): Promise<SwotAnalysis> {
-    const queryRunner = this.dataSource.createQueryRunner();
-    let connected = false;
-    let mysqlLockAcquired = false;
+  private async generateCompanySwot(period: string) {
+    const [suppliers, items, spends, risks] = await Promise.all([
+      this.supplierRepo.find({ where: { isActive: true } }),
+      this.itemRepo.find(),
+      this.spendRepo.find({ where: { period } }),
+      this.riskRepo.find(),
+    ]);
+    const avgQuality = suppliers.length
+      ? Number((suppliers.reduce((sum, supplier) => sum + Number(supplier.qualityScore), 0) / suppliers.length).toFixed(2))
+      : 0;
+    const avgOtd = suppliers.length
+      ? Number((suppliers.reduce((sum, supplier) => sum + Number(supplier.onTimeDeliveryRate), 0) / suppliers.length).toFixed(2))
+      : 0;
+    const avgLeadTime = suppliers.length
+      ? Number((suppliers.reduce((sum, supplier) => sum + Number(supplier.avgLeadTimeDays), 0) / suppliers.length).toFixed(1))
+      : 0;
+    const domesticCount = suppliers.filter((supplier) => supplier.isDomestic).length;
+    const intlCount = suppliers.length - domesticCount;
+    const latestRisks = this.latestDatedRiskAssessments(risks);
+    const highRiskAssessments = latestRisks.filter(
+      (risk) => Number(risk.overallRiskScore) >= 3.5,
+    );
+    const highRiskCount = highRiskAssessments.length;
+    const forecast = this.summarizeCompanyForecast(items, spends);
 
-    try {
-      await queryRunner.connect();
-      connected = true;
-      await queryRunner.startTransaction();
+    const result = this.emptyGeneratedSwot();
+    if (suppliers.length && avgQuality >= 85) {
+      this.addRuleFactor(result, SwotQuadrant.STRENGTHS,
+        `Điểm chất lượng trung bình hiện tại của nhà cung cấp đang hoạt động là ${avgQuality}/100.`,
+        { basis: 'CURRENT_SUPPLIER_SNAPSHOT', supplierCount: suppliers.length });
+    } else if (suppliers.length) {
+      this.addRuleFactor(result, SwotQuadrant.WEAKNESSES,
+        `Điểm chất lượng trung bình hiện tại của nhà cung cấp đang hoạt động là ${avgQuality}/100.`,
+        { basis: 'CURRENT_SUPPLIER_SNAPSHOT', supplierCount: suppliers.length });
+    }
+    if (suppliers.length && avgOtd >= 90) {
+      this.addRuleFactor(result, SwotQuadrant.STRENGTHS,
+        `Tỷ lệ giao hàng đúng hạn trung bình hiện tại là ${avgOtd}%.`,
+        { basis: 'CURRENT_SUPPLIER_SNAPSHOT', supplierCount: suppliers.length });
+    } else if (suppliers.length) {
+      this.addRuleFactor(result, SwotQuadrant.WEAKNESSES,
+        `Tỷ lệ giao hàng đúng hạn trung bình hiện tại là ${avgOtd}%.`,
+        { basis: 'CURRENT_SUPPLIER_SNAPSHOT', supplierCount: suppliers.length });
+    }
+    if (domesticCount >= 2) {
+      this.addRuleFactor(result, SwotQuadrant.STRENGTHS,
+        `Có ${domesticCount} nhà cung cấp nội địa đang hoạt động trong snapshot hiện tại.`,
+        { basis: 'CURRENT_SUPPLIER_SNAPSHOT', supplierCount: suppliers.length });
+    }
+    if (intlCount >= 1) {
+      this.addRuleFactor(result, SwotQuadrant.OPPORTUNITIES,
+        `Có ${intlCount} nhà cung cấp quốc tế đang hoạt động trong snapshot hiện tại.`,
+        { basis: 'CURRENT_SUPPLIER_SNAPSHOT', supplierCount: suppliers.length });
+    }
+    if (forecast.status === 'COMPLETE' && forecast.totalSpend !== null) {
+      this.addRuleFactor(result, SwotQuadrant.OPPORTUNITIES,
+        `Forecast chi tiêu company-wide cho kỳ ${period} là ${forecast.totalSpend.toLocaleString('vi-VN')} ${forecast.currency}; có dữ liệu kỳ để hỗ trợ phân tích đàm phán.`,
+        { basis: 'PERIOD_FORECAST', period, recordCount: spends.length });
+    }
+    if (suppliers.length && avgLeadTime > 14) {
+      this.addRuleFactor(result, SwotQuadrant.THREATS,
+        `Lead time trung bình hiện tại của nhà cung cấp đang hoạt động là ${avgLeadTime} ngày.`,
+        { basis: 'CURRENT_SUPPLIER_SNAPSHOT', supplierCount: suppliers.length });
+    }
+    if (highRiskCount > 0) {
+      this.addRuleFactor(result, SwotQuadrant.THREATS,
+        `Có ${highRiskCount} assessment rủi ro hiện tại của mặt hàng đạt ngưỡng cao (≥ 3.5/5); assessedAt được lưu trong provenance.`,
+        {
+          basis: 'CURRENT_ITEM_RISK_SNAPSHOTS',
+          riskAssessmentIds: highRiskAssessments.map((risk) => risk.id),
+        });
+    }
 
-      if (companyWide && this.dataSource.options.type === 'mysql') {
-        const result: unknown = await queryRunner.query(
-          'SELECT GET_LOCK(?, 10) AS acquired',
-          [COMPANY_WIDE_SWOT_LOCK],
+    result.metricsSnapshot = {
+      supplierCount: suppliers.length,
+      itemCount: items.length,
+      domesticCount,
+      intlCount,
+      avgQuality,
+      avgOtd,
+      avgLeadTime,
+      totalSpend: forecast.totalSpend,
+      forecastStatus: forecast.status,
+      forecastCurrency: forecast.currency,
+      forecastRecordCount: spends.length,
+      forecastProvenance: spends.map((spend) => ({
+        forecastId: spend.id,
+        itemId: spend.itemId,
+        supplierId: spend.supplierId ?? null,
+        period: spend.period,
+      })),
+      supplierSnapshot: suppliers.map((supplier) => ({
+        supplierId: supplier.id,
+        updatedAt: assessmentDate(supplier.updatedAt),
+        basis: 'CURRENT_SNAPSHOT',
+      })),
+      riskAssessmentProvenance: latestRisks.map((risk) => ({
+        assessmentId: risk.id,
+        itemId: risk.itemId,
+        assessedAt: assessmentDate(risk.assessedAt),
+        basis: 'CURRENT_SNAPSHOT',
+      })),
+      highRiskCount,
+    };
+    return result;
+  }
+
+  private async generateProductSwot(itemId: string, period: string) {
+    const item = await this.itemRepo.findOne({
+      where: { id: itemId },
+      relations: ['category', 'primarySupplier'],
+    });
+    if (!item) throw new NotFoundException('Không tìm thấy mặt hàng được chọn.');
+
+    const [spends, risks] = await Promise.all([
+      this.spendRepo.find({ where: { itemId, period }, relations: ['supplier'] }),
+      this.riskRepo.find({ where: { itemId } }),
+    ]);
+    const latestRisk = this.latestDatedRiskAssessments(risks)[0] ?? null;
+    const supplier = item.primarySupplier ?? null;
+    const forecast = this.summarizeProductForecast(spends);
+    const result = this.emptyGeneratedSwot();
+
+    if (supplier?.isActive) {
+      const quality = Number(supplier.qualityScore);
+      const qualityQuadrant = quality >= 85
+        ? SwotQuadrant.STRENGTHS
+        : SwotQuadrant.WEAKNESSES;
+      this.addRuleFactor(
+        result,
+        qualityQuadrant,
+        `Nhà cung cấp chính hiện tại ${supplier.name} có điểm chất lượng ${quality}/100 (snapshot, cập nhật ${assessmentDate(supplier.updatedAt) ?? 'không rõ ngày'}).`,
+        {
+          basis: 'CURRENT_SUPPLIER_SNAPSHOT',
+          supplierId: supplier.id,
+          updatedAt: assessmentDate(supplier.updatedAt),
+        },
+      );
+      const onTimeRate = Number(supplier.onTimeDeliveryRate);
+      const onTimeQuadrant = onTimeRate >= 90
+        ? SwotQuadrant.STRENGTHS
+        : SwotQuadrant.WEAKNESSES;
+      this.addRuleFactor(
+        result,
+        onTimeQuadrant,
+        `Nhà cung cấp chính hiện tại ${supplier.name} có tỷ lệ giao hàng đúng hạn ${onTimeRate}% (snapshot, cập nhật ${assessmentDate(supplier.updatedAt) ?? 'không rõ ngày'}).`,
+        {
+          basis: 'CURRENT_SUPPLIER_SNAPSHOT',
+          supplierId: supplier.id,
+          updatedAt: assessmentDate(supplier.updatedAt),
+        },
+      );
+      if (Number(supplier.avgLeadTimeDays) > 14) {
+        this.addRuleFactor(
+          result,
+          SwotQuadrant.THREATS,
+          `Lead time của nhà cung cấp chính hiện tại là ${supplier.avgLeadTimeDays} ngày (snapshot, cập nhật ${assessmentDate(supplier.updatedAt) ?? 'không rõ ngày'}).`,
+          {
+            basis: 'CURRENT_SUPPLIER_SNAPSHOT',
+            supplierId: supplier.id,
+            updatedAt: assessmentDate(supplier.updatedAt),
+          },
         );
-        const lockRow = Array.isArray(result) ? result[0] : undefined;
-        if (
-          typeof lockRow !== 'object' ||
-          lockRow === null ||
-          !('acquired' in lockRow) ||
-          Number(lockRow.acquired) !== 1
-        ) {
-          throw new Error('Could not acquire the company-wide SWOT generation lock.');
-        }
-        mysqlLockAcquired = true;
-      } else if (companyWide && this.dataSource.options.type === 'postgres') {
-        await queryRunner.query(
-          'SELECT pg_advisory_xact_lock(hashtext($1))',
-          [COMPANY_WIDE_SWOT_LOCK],
-        );
-      } else if (companyWide) {
-        throw new Error(
-          `Company-wide SWOT locking is unsupported for database type "${this.dataSource.options.type}".`,
-        );
-      }
-
-      const repository = queryRunner.manager.getRepository(SwotAnalysis);
-      const existing = companyWide
-        ? await repository.findOne({
-            where: { title: COMPANY_WIDE_SWOT_TITLE },
-            order: { createdAt: 'DESC' },
-          })
-        : null;
-      const entity = existing
-        ? Object.assign(existing, report, { createdBy: existing.createdBy })
-        : repository.create(report);
-      const saved = await repository.save(entity);
-
-      await queryRunner.commitTransaction();
-      return saved;
-    } catch (error) {
-      if (connected && queryRunner.isTransactionActive) {
-        await queryRunner.rollbackTransaction();
-      }
-      throw error;
-    } finally {
-      try {
-        if (connected && mysqlLockAcquired) {
-          await queryRunner.query('SELECT RELEASE_LOCK(?)', [
-            COMPANY_WIDE_SWOT_LOCK,
-          ]);
-        }
-      } finally {
-        if (connected) {
-          await queryRunner.release();
-        }
       }
     }
+    if (forecast.status === 'SINGLE_UNLINKED' && forecast.totalSpend !== null) {
+      this.addRuleFactor(
+        result,
+        SwotQuadrant.OPPORTUNITIES,
+        `Forecast chi tiêu của mặt hàng trong kỳ ${period} là ${forecast.totalSpend.toLocaleString('vi-VN')} ${forecast.currency}; số liệu chỉ phản ánh forecast không gắn supplier.`,
+        {
+          basis: 'PERIOD_FORECAST',
+          period,
+          forecastId: spends[0].id,
+          itemId,
+        },
+      );
+    }
+    if (latestRisk && Number(latestRisk.overallRiskScore) >= 3.5) {
+      this.addRuleFactor(
+        result,
+        SwotQuadrant.THREATS,
+        `Assessment rủi ro hiện tại của mặt hàng đạt ${latestRisk.overallRiskScore}/5 (assessedAt ${assessmentDate(latestRisk.assessedAt)}); đây không phải snapshot lịch sử của kỳ ${period}.`,
+        {
+          basis: 'CURRENT_ITEM_RISK_SNAPSHOT',
+          assessmentId: latestRisk.id,
+          itemId,
+          assessedAt: assessmentDate(latestRisk.assessedAt),
+        },
+      );
+    }
+
+    result.metricsSnapshot = {
+      item: {
+        itemId: item.id,
+        code: item.code,
+        name: item.name,
+        categoryId: item.categoryId,
+        categoryName: item.category?.name ?? null,
+      },
+      period,
+      forecastStatus: forecast.status,
+      forecastRecordCount: spends.length,
+      forecastCurrency: forecast.currency,
+      totalSpend: forecast.totalSpend,
+      forecastProvenance: spends.map((spend) => ({
+        forecastId: spend.id,
+        itemId: spend.itemId,
+        supplierId: spend.supplierId ?? null,
+        period: spend.period,
+      })),
+      supplierSnapshot: supplier
+        ? {
+            supplierId: supplier.id,
+            supplierCode: supplier.code,
+            supplierName: supplier.name,
+            isActive: supplier.isActive,
+            qualityScore: Number(supplier.qualityScore),
+            onTimeDeliveryRate: Number(supplier.onTimeDeliveryRate),
+            avgLeadTimeDays: Number(supplier.avgLeadTimeDays),
+            updatedAt: assessmentDate(supplier.updatedAt),
+            basis: 'CURRENT_SNAPSHOT',
+          }
+        : null,
+      riskAssessmentProvenance: latestRisk
+        ? {
+            assessmentId: latestRisk.id,
+            itemId: latestRisk.itemId,
+            assessedAt: assessmentDate(latestRisk.assessedAt),
+            overallRiskScore: Number(latestRisk.overallRiskScore),
+            basis: 'CURRENT_SNAPSHOT',
+          }
+        : null,
+      limitations: forecast.status === 'MULTIPLE_UNAGGREGATED'
+        ? ['Có nhiều forecast cho cùng item/period; không áp dụng phép tổng hợp định lượng.']
+        : [],
+    };
+    return result;
+  }
+
+  private latestDatedRiskAssessments(
+    risks: SupplyRiskAssessment[],
+  ): SupplyRiskAssessment[] {
+    const sorted = risks
+      .filter((risk) => assessmentDate(risk.assessedAt) !== null)
+      .sort((a, b) =>
+        new Date(b.assessedAt!).getTime() - new Date(a.assessedAt!).getTime(),
+      );
+    const latestByItem = new Map<string, SupplyRiskAssessment>();
+    for (const risk of sorted) {
+      if (!latestByItem.has(risk.itemId)) latestByItem.set(risk.itemId, risk);
+    }
+    return [...latestByItem.values()];
+  }
+
+  private summarizeCompanyForecast(
+    items: ProcurementItem[],
+    spends: ItemSpendForecast[],
+  ): {
+    status: string;
+    totalSpend: number | null;
+    currency: string | null;
+  } {
+    if (spends.length === 0) {
+      return { status: 'MISSING', totalSpend: null, currency: null };
+    }
+    const byItem = new Map<string, ItemSpendForecast[]>();
+    for (const spend of spends) {
+      byItem.set(spend.itemId, [...(byItem.get(spend.itemId) ?? []), spend]);
+    }
+    if ([...byItem.values()].some((records) => records.length > 1)) {
+      return { status: 'MULTIPLE_UNAGGREGATED', totalSpend: null, currency: null };
+    }
+    if (spends.some((spend) => spend.supplierId != null)) {
+      return { status: 'SUPPLIER_LINKED_UNDEFINED', totalSpend: null, currency: null };
+    }
+    if (items.length === 0 || byItem.size !== items.length) {
+      return { status: 'INCOMPLETE', totalSpend: null, currency: null };
+    }
+    const currencies = new Set(
+      spends.map((spend) => spend.currency?.trim().toUpperCase()).filter(Boolean),
+    );
+    if (currencies.size !== 1 || spends.some((spend) => !spend.currency?.trim())) {
+      return { status: 'MIXED_OR_MISSING_CURRENCY', totalSpend: null, currency: null };
+    }
+    const totalSpend = spends.reduce((sum, spend) => sum + Number(spend.totalSpend), 0);
+    if (!Number.isFinite(totalSpend)) {
+      return { status: 'INVALID_VALUES', totalSpend: null, currency: null };
+    }
+    return {
+      status: 'COMPLETE',
+      totalSpend: Number(totalSpend.toFixed(2)),
+      currency: [...currencies][0],
+    };
+  }
+
+  private summarizeProductForecast(spends: ItemSpendForecast[]): {
+    status: string;
+    totalSpend: number | null;
+    currency: string | null;
+  } {
+    if (spends.length === 0) {
+      return { status: 'MISSING', totalSpend: null, currency: null };
+    }
+    if (spends.length > 1) {
+      return { status: 'MULTIPLE_UNAGGREGATED', totalSpend: null, currency: null };
+    }
+    const [spend] = spends;
+    if (spend.supplierId != null) {
+      return { status: 'SUPPLIER_LINKED_UNDEFINED', totalSpend: null, currency: null };
+    }
+    const totalSpend = Number(spend.totalSpend);
+    const currency = spend.currency?.trim().toUpperCase() || null;
+    if (!Number.isFinite(totalSpend) || !currency) {
+      return { status: 'INVALID_VALUES', totalSpend: null, currency: null };
+    }
+    return { status: 'SINGLE_UNLINKED', totalSpend, currency };
+  }
+
+  private emptyGeneratedSwot() {
+    return {
+      strengths: [] as string[],
+      weaknesses: [] as string[],
+      opportunities: [] as string[],
+      threats: [] as string[],
+      provenance: {
+        strengths: [] as Array<Record<string, unknown>>,
+        weaknesses: [] as Array<Record<string, unknown>>,
+        opportunities: [] as Array<Record<string, unknown>>,
+        threats: [] as Array<Record<string, unknown>>,
+      },
+      metricsSnapshot: {} as Record<string, unknown>,
+    };
+  }
+
+  private addRuleFactor(
+    generated: ReturnType<StrategyService['emptyGeneratedSwot']>,
+    quadrant: SwotQuadrant,
+    content: string,
+    provenance: Record<string, unknown>,
+  ) {
+    const field = {
+      [SwotQuadrant.STRENGTHS]: 'strengths',
+      [SwotQuadrant.WEAKNESSES]: 'weaknesses',
+      [SwotQuadrant.OPPORTUNITIES]: 'opportunities',
+      [SwotQuadrant.THREATS]: 'threats',
+    }[quadrant] as 'strengths' | 'weaknesses' | 'opportunities' | 'threats';
+    generated[field].push(content);
+    generated.provenance[field].push(provenance);
   }
 
   // ==================== 2. KRALJIC MATRIX ====================

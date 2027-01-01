@@ -410,20 +410,51 @@ const SAFE_VALIDATION_MESSAGES = new Set([
   'itemId must be a UUID',
   'period must be a string',
   'swotAnalysisId must be a UUID',
+  'scope must be one of the following values: COMPANY_WIDE, PRODUCT',
+  'sourceType must be one of the following values: INTERNAL_DOCUMENT, MARKET_REPORT, WEBSITE, SUPPLIER_REPORT, EXTERNAL_RESEARCH, OTHER',
+  'title must be a string',
+  'title should not be empty',
+  'title must be shorter than or equal to 200 characters',
+  'publisher must be a string',
+  'publisher must be shorter than or equal to 255 characters',
+  'referenceCode must be a string',
+  'referenceCode must be shorter than or equal to 120 characters',
+  'url must be a URL address',
+  'url must be shorter than or equal to 2048 characters',
+  'publicationDate must be a valid ISO 8601 date string',
+  'publicationDate must use YYYY-MM-DD format',
+  'supplierId must be a UUID',
+  'sourceId must be a UUID',
+  'excerpt must be a string',
+  'excerpt should not be empty',
+  'locator must be a string',
+  'locator must be shorter than or equal to 500 characters',
 ]);
 
 const SAFE_NOT_FOUND_MESSAGES = new Set([
   'No Kraljic classification found for the selected item and period.',
   'No Spend Forecast found for the selected item and period.',
+  'Không tìm thấy mặt hàng được chọn.',
+  'Không tìm thấy nhà cung cấp',
+  'Không tìm thấy nguồn',
+  'Không tìm thấy nhận định SWOT',
 ]);
 
-const SAFE_TCO_ERROR_MESSAGES = new Set([
+const SAFE_API_ERROR_MESSAGES = new Set([
   'itemId and period must be provided together.',
   'TCO requires an annual Spend Forecast period (YYYY). Monthly and quarterly periods are not converted.',
   'Multiple Spend Forecast records exist for the selected item and period.',
   'TCO requires a VND Spend Forecast. The selected forecast currency is not supported.',
   'The selected Spend Forecast must have a valid unitPrice greater than zero.',
   'The selected Spend Forecast must have a valid annualQuantity greater than zero.',
+  'period is required for scoped SWOT generation.',
+  'itemId is required for PRODUCT SWOT generation.',
+  'itemId must not be supplied for COMPANY_WIDE SWOT generation.',
+  'itemId is required for PRODUCT SWOT reports.',
+  'itemId must not be supplied for COMPANY_WIDE SWOT reports.',
+  'url is required for WEBSITE sources.',
+  'Không thể liên kết nguồn đã archive với nhận định mới.',
+  'Không xác định được người tạo liên kết evidence.',
 ]);
 
 export function formatProcureFitApiError(
@@ -442,7 +473,7 @@ export function formatProcureFitApiError(
 function safeValidationMessages(payload: unknown): string[] {
   if (!isRecord(payload)) return [];
   if (typeof payload.message === 'string') {
-    return SAFE_TCO_ERROR_MESSAGES.has(payload.message) ? [payload.message] : [];
+    return SAFE_API_ERROR_MESSAGES.has(payload.message) ? [payload.message] : [];
   }
   if (!Array.isArray(payload.message)) return [];
   return payload.message

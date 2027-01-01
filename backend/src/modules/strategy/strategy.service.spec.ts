@@ -1,4 +1,4 @@
-import { DataSource, DeepPartial, ObjectLiteral, QueryRunner, Repository } from 'typeorm';
+import { DataSource, DeepPartial, ObjectLiteral, QueryFailedError, Repository } from 'typeorm';
 import { AuditLogsService } from '../audit-logs/audit-logs.service';
 import { ItemSpendForecast } from '../master-data/entities/item-spend-forecast.entity';
 import { ProcurementItem } from '../master-data/entities/procurement-item.entity';
@@ -8,26 +8,36 @@ import { KraljicClassification } from './entities/kraljic-classification.entity'
 import { StrategyOption } from './entities/strategy-option.entity';
 import { StrategyRecommendation } from './entities/strategy-recommendation.entity';
 import { SwotAnalysis } from './entities/swot-analysis.entity';
+import { Source } from './entities/source.entity';
+import { SwotEvidence } from './entities/swot-evidence.entity';
+import { SwotFactor } from './entities/swot-factor.entity';
+import { SourceType, SwotFactorOrigin, SwotQuadrant, SwotScope } from './entities/swot.enums';
 import { StrategyService } from './strategy.service';
 
 const COMPANY_WIDE_TITLE = 'Phân tích SWOT toàn doanh nghiệp';
 
-function emptyRepository<T extends ObjectLiteral>(): Repository<T> {
+function emptyRepository<T extends ObjectLiteral>(
+  extra: Record<string, unknown> = {},
+): Repository<T> {
   return {
     find: jest.fn().mockResolvedValue([]),
+    findOne: jest.fn().mockResolvedValue(null),
+    create: jest.fn((input: DeepPartial<T>) => Object.assign({}, input)),
+    save: jest.fn(async (entity: T) => entity),
+    ...extra,
   } as unknown as Repository<T>;
 }
 
-function createService(databaseType: 'mysql' | 'postgres' = 'mysql') {
-  let persisted: SwotAnalysis | null = null;
+function createService() {
+  let reportCount = 0;
   const findSwot = jest.fn().mockResolvedValue([]);
-  const findOneSwot = jest.fn(async () => persisted);
+  const findOneSwot = jest.fn().mockResolvedValue(null);
   const createSwot = jest.fn((input: DeepPartial<SwotAnalysis>) =>
-    Object.assign(new SwotAnalysis(), input, { id: 'new-report-id' }),
+    Object.assign(new SwotAnalysis(), input),
   );
   const saveSwot = jest.fn(async (entity: SwotAnalysis) => {
-    persisted = entity;
-    return entity;
+    reportCount += 1;
+    return Object.assign(entity, { id: `report-${reportCount}` });
   });
   const swotRepository = {
     find: findSwot,
@@ -35,27 +45,43 @@ function createService(databaseType: 'mysql' | 'postgres' = 'mysql') {
     create: createSwot,
     save: saveSwot,
   } as unknown as Repository<SwotAnalysis>;
-  const query = jest.fn().mockResolvedValue([{ acquired: 1 }]);
-  const queryRunner = {
-    connect: jest.fn().mockResolvedValue(undefined),
-    startTransaction: jest.fn().mockResolvedValue(undefined),
-    query,
-    manager: {
-      getRepository: jest.fn().mockReturnValue(swotRepository),
-    },
-    isTransactionActive: true,
-    commitTransaction: jest.fn().mockResolvedValue(undefined),
-    rollbackTransaction: jest.fn().mockResolvedValue(undefined),
-    release: jest.fn().mockResolvedValue(undefined),
-  } as unknown as QueryRunner;
+  const factorRepository = emptyRepository<SwotFactor>({
+    create: jest.fn((input: DeepPartial<SwotFactor>) =>
+      Object.assign(new SwotFactor(), input),
+    ),
+    save: jest.fn(async (records: SwotFactor[]) =>
+      records.map((record, index) => Object.assign(record, { id: `factor-${index + 1}` })),
+    ),
+  });
+  const sourceRepository = emptyRepository<Source>({
+    create: jest.fn((input: DeepPartial<Source>) => Object.assign(new Source(), input)),
+    save: jest.fn(async (entity: Source) => Object.assign(entity, { id: 'source-1' })),
+  });
+  const evidenceRepository = emptyRepository<SwotEvidence>({
+    create: jest.fn((input: DeepPartial<SwotEvidence>) =>
+      Object.assign(new SwotEvidence(), input),
+    ),
+    save: jest.fn(async (entity: SwotEvidence) =>
+      Object.assign(entity, { id: 'evidence-1' }),
+    ),
+  });
+  const repositories = new Map<Function, unknown>([
+    [SwotAnalysis, swotRepository],
+    [SwotFactor, factorRepository],
+  ]);
+  const transaction = jest.fn(
+    async (
+      work: (manager: { getRepository: (entity: Function) => unknown }) => Promise<unknown>,
+    ) => work({ getRepository: (entity) => repositories.get(entity) }),
+  );
   const dataSource = {
-    options: { type: databaseType },
-    createQueryRunner: jest.fn().mockReturnValue(queryRunner),
+    transaction,
   } as unknown as DataSource;
   const auditLogsService = {
     log: jest.fn().mockResolvedValue(undefined),
   } as unknown as AuditLogsService;
   const itemRepository = emptyRepository<ProcurementItem>();
+  const supplierRepository = emptyRepository<Supplier>();
   const findSpendForecasts = jest.fn().mockResolvedValue([]);
   const spendRepository = {
     find: findSpendForecasts,
@@ -87,11 +113,14 @@ function createService(databaseType: 'mysql' | 'postgres' = 'mysql') {
   const service = new StrategyService(
     dataSource,
     swotRepository,
+    factorRepository,
+    sourceRepository,
+    evidenceRepository,
     classificationRepository,
     optionRepository,
     recommendationRepository,
     itemRepository,
-    emptyRepository<Supplier>(),
+    supplierRepository,
     spendRepository,
     riskRepository,
     auditLogsService,
@@ -103,16 +132,19 @@ function createService(databaseType: 'mysql' | 'postgres' = 'mysql') {
     findOneSwot,
     createSwot,
     saveSwot,
-    query,
-    queryRunner,
+    transaction,
     auditLogsService,
     itemRepository,
+    supplierRepository,
     spendRepository,
     findSpendForecasts,
     riskRepository,
     classificationRepository,
     optionRepository,
     recommendationRepository,
+    factorRepository,
+    sourceRepository,
+    evidenceRepository,
   };
 }
 
@@ -227,13 +259,13 @@ describe('StrategyService', () => {
     });
   });
 
-  it('creates once, then updates the same report on later generations', async () => {
+  it('creates a new immutable report version for each generation', async () => {
     const {
       service,
       findOneSwot,
       createSwot,
       saveSwot,
-      query,
+      transaction,
       auditLogsService,
     } = createService();
 
@@ -245,29 +277,272 @@ describe('StrategyService', () => {
     const secondNotes = second.notes;
     const third = await service.generateSwot({ title: COMPANY_WIDE_TITLE }, 'user-3');
 
-    expect([first.id, second.id, third.id]).toEqual([
-      'new-report-id',
-      'new-report-id',
-      'new-report-id',
-    ]);
-    expect(createSwot).toHaveBeenCalledTimes(1);
+    expect([first.id, second.id, third.id]).toEqual(['report-1', 'report-2', 'report-3']);
+    expect(createSwot).toHaveBeenCalledTimes(3);
     expect(saveSwot).toHaveBeenCalledTimes(3);
-    expect(findOneSwot).toHaveBeenCalledTimes(3);
-    expect(findOneSwot).toHaveBeenCalledWith({
-      where: { title: COMPANY_WIDE_TITLE },
-      order: { createdAt: 'DESC' },
-    });
+    expect(findOneSwot).not.toHaveBeenCalled();
+    expect(transaction).toHaveBeenCalledTimes(3);
     expect(secondNotes).toBe('Updated report');
     expect(third.notes).toBeNull();
-    expect(third.createdBy).toBe('user-1');
-    expect(query).toHaveBeenCalledTimes(6);
+    expect(third.createdBy).toBe('user-3');
     expect(auditLogsService.log).toHaveBeenCalledTimes(3);
     expect(auditLogsService.log).toHaveBeenLastCalledWith(
       expect.objectContaining({
         action: 'GENERATE_SWOT',
-        entityId: 'new-report-id',
+        entityId: 'report-3',
       }),
     );
+  });
+
+  it('scopes product SWOT inputs to the selected item and exact period', async () => {
+    const { service, itemRepository, findSpendForecasts, riskRepository } = createService();
+    itemRepository.findOne = jest.fn().mockResolvedValue(
+      Object.assign(new ProcurementItem(), {
+        id: 'item-2',
+        code: 'P-2',
+        name: 'Product 2',
+        categoryId: null,
+        category: null,
+        primarySupplier: null,
+      }),
+    );
+    findSpendForecasts.mockResolvedValue([
+      Object.assign(new ItemSpendForecast(), {
+        id: 'forecast-item-2-2027',
+        itemId: 'item-2',
+        period: '2027',
+        supplierId: null,
+        totalSpend: 250,
+        currency: 'VND',
+      }),
+    ]);
+    riskRepository.find = jest.fn().mockResolvedValue([]);
+
+    const report = await service.generateSwot(
+      { scope: SwotScope.PRODUCT, itemId: 'item-2', period: '2027', title: 'Product SWOT' },
+      'user-1',
+    );
+
+    expect(itemRepository.findOne).toHaveBeenCalledWith({
+      where: { id: 'item-2' },
+      relations: ['category', 'primarySupplier'],
+    });
+    expect(findSpendForecasts).toHaveBeenCalledWith({
+      where: { itemId: 'item-2', period: '2027' },
+      relations: ['supplier'],
+    });
+    expect(riskRepository.find).toHaveBeenCalledWith({ where: { itemId: 'item-2' } });
+    expect(report.itemId).toBe('item-2');
+    expect(report.period).toBe('2027');
+    expect(report.scope).toBe(SwotScope.PRODUCT);
+  });
+
+  it('filters report history by requested scope, period, and item', () => {
+    const { service, findSwot } = createService();
+
+    service.findSwotReports({
+      scope: SwotScope.PRODUCT,
+      itemId: 'item-2',
+      period: '2027',
+    });
+    expect(findSwot).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { scope: SwotScope.PRODUCT, period: '2027', itemId: 'item-2' },
+    }));
+
+    service.findSwotReports({ scope: SwotScope.COMPANY_WIDE, period: '2027' });
+    expect(findSwot).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { scope: SwotScope.COMPANY_WIDE, period: '2027' },
+    }));
+    expect(() => service.findSwotReports({
+      scope: SwotScope.PRODUCT,
+      period: '2027',
+    } as Parameters<StrategyService['findSwotReports']>[0])).toThrow(
+      'itemId is required for PRODUCT SWOT reports.',
+    );
+    expect(() => service.findSwotReports({
+      scope: SwotScope.COMPANY_WIDE,
+      period: '2027',
+      itemId: 'item-2',
+    })).toThrow('itemId must not be supplied for COMPANY_WIDE SWOT reports.');
+  });
+
+  it('persists generated factor text separately from provenance', async () => {
+    const { service, supplierRepository, factorRepository } = createService();
+    supplierRepository.find = jest.fn().mockResolvedValue([
+      Object.assign(new Supplier(), {
+        id: 'supplier-1',
+        name: 'Supplier 1',
+        isActive: true,
+        isDomestic: true,
+        qualityScore: 90,
+        onTimeDeliveryRate: 95,
+        avgLeadTimeDays: 5,
+      }),
+    ]);
+
+    await service.generateSwot({
+      title: 'Company report',
+      scope: SwotScope.COMPANY_WIDE,
+      period: '2027',
+    }, 'user-1');
+
+    const savedFactors = (factorRepository.save as jest.Mock).mock.calls[0][0] as SwotFactor[];
+    expect(savedFactors).toHaveLength(2);
+    expect(savedFactors.map((factor) => factor.content)).toEqual([
+      'Điểm chất lượng trung bình hiện tại của nhà cung cấp đang hoạt động là 90/100.',
+      'Tỷ lệ giao hàng đúng hạn trung bình hiện tại là 95%.',
+    ]);
+    expect(savedFactors[0]).toEqual(expect.objectContaining({
+      quadrant: SwotQuadrant.STRENGTHS,
+      origin: SwotFactorOrigin.RULE_GENERATED,
+      provenance: expect.objectContaining({ basis: 'CURRENT_SUPPLIER_SNAPSHOT' }),
+    }));
+  });
+
+  it('does not quantify ambiguous product forecasts and labels risk as a current snapshot', async () => {
+    const { service, itemRepository, findSpendForecasts, riskRepository } = createService();
+    itemRepository.findOne = jest.fn().mockResolvedValue(
+      Object.assign(new ProcurementItem(), {
+        id: 'item-2',
+        code: 'P-2',
+        name: 'Product 2',
+        categoryId: null,
+        category: null,
+        primarySupplier: null,
+      }),
+    );
+    findSpendForecasts.mockResolvedValue([
+      Object.assign(new ItemSpendForecast(), {
+        id: 'forecast-1',
+        itemId: 'item-2',
+        period: '2027',
+        totalSpend: 100,
+        currency: 'VND',
+      }),
+      Object.assign(new ItemSpendForecast(), {
+        id: 'forecast-2',
+        itemId: 'item-2',
+        period: '2027',
+        totalSpend: 200,
+        currency: 'VND',
+      }),
+    ]);
+    riskRepository.find = jest.fn().mockResolvedValue([
+      Object.assign(new SupplyRiskAssessment(), {
+        id: 'risk-current',
+        itemId: 'item-2',
+        assessedAt: new Date('2027-03-10T10:00:00.000Z'),
+        overallRiskScore: 4,
+      }),
+    ]);
+
+    const report = await service.generateSwot({
+      title: 'Product report',
+      scope: SwotScope.PRODUCT,
+      itemId: 'item-2',
+      period: '2027',
+    }, 'user-1');
+
+    expect(report.metricsSnapshot).toEqual(expect.objectContaining({
+      forecastStatus: 'MULTIPLE_UNAGGREGATED',
+      totalSpend: null,
+      forecastRecordCount: 2,
+      riskAssessmentProvenance: expect.objectContaining({
+        assessmentId: 'risk-current',
+        itemId: 'item-2',
+        assessedAt: '2027-03-10T10:00:00.000Z',
+        basis: 'CURRENT_SNAPSHOT',
+      }),
+    }));
+    expect(report.opportunities).toEqual([]);
+    expect(report.threats[0]).toContain('đây không phải snapshot lịch sử');
+  });
+
+  it('validates source metadata and links evidence idempotently', async () => {
+    const { service, sourceRepository, evidenceRepository, factorRepository } = createService();
+
+    await expect(service.createSource({
+      sourceType: SourceType.WEBSITE,
+      title: 'Market page',
+    }, 'user-1')).rejects.toThrow('url is required for WEBSITE sources.');
+    expect(sourceRepository.save).not.toHaveBeenCalled();
+
+    factorRepository.findOne = jest.fn().mockResolvedValue(
+      Object.assign(new SwotFactor(), { id: 'factor-1' }),
+    );
+    sourceRepository.findOne = jest.fn().mockResolvedValue(
+      Object.assign(new Source(), { id: 'source-1', archivedAt: null }),
+    );
+    evidenceRepository.findOne = jest.fn().mockResolvedValue(null);
+    const created = await service.addSwotEvidence('factor-1', {
+      sourceId: 'source-1',
+      excerpt: '  Market demand grew  ',
+      locator: '  page 4  ',
+    }, 'user-1');
+
+    expect(evidenceRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      factorId: 'factor-1',
+      sourceId: 'source-1',
+      excerpt: 'Market demand grew',
+      locator: 'page 4',
+      createdBy: 'user-1',
+      evidenceFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+    }));
+    expect(created.id).toBe('evidence-1');
+
+    evidenceRepository.findOne = jest.fn().mockResolvedValue(created);
+    await service.addSwotEvidence('factor-1', {
+      sourceId: 'source-1',
+      excerpt: 'Market demand grew',
+      locator: 'page 4',
+    }, 'user-1');
+    expect(evidenceRepository.save).toHaveBeenCalledTimes(1);
+
+    const concurrentDuplicate = Object.assign(new SwotEvidence(), { id: 'existing-evidence' });
+    evidenceRepository.findOne = jest.fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(concurrentDuplicate);
+    evidenceRepository.save = jest.fn().mockRejectedValue(
+      new QueryFailedError(
+        'INSERT',
+        [],
+        Object.assign(new Error('duplicate'), { code: '23505' }),
+      ),
+    );
+    await expect(service.addSwotEvidence('factor-1', {
+      sourceId: 'source-1',
+      excerpt: 'Concurrent request',
+    }, 'user-1')).resolves.toBe(concurrentDuplicate);
+  });
+
+  it('retrieves evidence from both the factor and source directions, including archived sources', async () => {
+    const { service, factorRepository, sourceRepository, evidenceRepository } = createService();
+    factorRepository.findOne = jest.fn().mockResolvedValue(
+      Object.assign(new SwotFactor(), { id: 'factor-1' }),
+    );
+    sourceRepository.findOne = jest.fn().mockResolvedValue(
+      Object.assign(new Source(), {
+        id: 'source-1',
+        archivedAt: new Date('2027-01-01T00:00:00.000Z'),
+      }),
+    );
+    const findEvidence = jest.fn().mockResolvedValue([]);
+    evidenceRepository.find = findEvidence;
+
+    await service.findFactorEvidence('factor-1');
+    expect(findEvidence).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { factorId: 'factor-1' },
+      withDeleted: true,
+    }));
+    await service.findSourceEvidence('source-1');
+    expect(sourceRepository.findOne).toHaveBeenCalledWith({
+      where: { id: 'source-1' },
+      withDeleted: true,
+    });
+    expect(findEvidence).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { sourceId: 'source-1' },
+      withDeleted: true,
+    }));
   });
 
   it('returns only the latest canonical report when requested and keeps the history query unchanged', async () => {
@@ -428,29 +703,6 @@ describe('StrategyService', () => {
       ).rejects.toThrow('No Kraljic classification found for the selected item and period.');
       expect(recommendationRepository.save).not.toHaveBeenCalled();
     });
-  });
-
-  it('uses a transaction-scoped advisory lock for PostgreSQL generation', async () => {
-    const { service, query } = createService('postgres');
-
-    await service.generateSwot({ title: COMPANY_WIDE_TITLE }, 'user-1');
-
-    expect(query).toHaveBeenCalledWith(
-      'SELECT pg_advisory_xact_lock(hashtext($1))',
-      ['procurefit:company-wide-swot'],
-    );
-  });
-
-  it('fails generation without saving when the MySQL lock cannot be acquired', async () => {
-    const { service, query, saveSwot, queryRunner } = createService();
-    query.mockResolvedValueOnce([{ acquired: 0 }]);
-
-    await expect(
-      service.generateSwot({ title: COMPANY_WIDE_TITLE }, 'user-1'),
-    ).rejects.toThrow('Could not acquire the company-wide SWOT generation lock.');
-
-    expect(saveSwot).not.toHaveBeenCalled();
-    expect(queryRunner.rollbackTransaction).toHaveBeenCalledTimes(1);
   });
 
   it('classifies with the same most-recently-updated assessment shown as current', async () => {

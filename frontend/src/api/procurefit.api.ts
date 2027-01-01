@@ -21,14 +21,86 @@ export interface SwotAnalysis {
   id: string;
   title: string;
   period: string;
+  scope?: SwotScope;
+  itemId?: string | null;
+  item?: { id: string; code: string; name: string; category?: { name: string } } | null;
   strengths: string[];
   weaknesses: string[];
   opportunities: string[];
   threats: string[];
+  factors?: SwotFactor[];
   metricsSnapshot?: Record<string, unknown> | null;
   notes?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type SwotScope = 'COMPANY_WIDE' | 'PRODUCT';
+export type SwotQuadrant = 'STRENGTHS' | 'WEAKNESSES' | 'OPPORTUNITIES' | 'THREATS';
+export type SwotFactorOrigin = 'RULE_GENERATED' | 'USER_ENTERED' | 'LEGACY_UNATTRIBUTED';
+export type SwotSourceType =
+  | 'INTERNAL_DOCUMENT'
+  | 'MARKET_REPORT'
+  | 'WEBSITE'
+  | 'SUPPLIER_REPORT'
+  | 'EXTERNAL_RESEARCH'
+  | 'OTHER';
+
+export interface SwotFactor {
+  id: string;
+  quadrant: SwotQuadrant;
+  content: string;
+  sortOrder: number;
+  origin: SwotFactorOrigin;
+  provenance?: Record<string, unknown> | null;
+  evidence?: SwotEvidence[];
+  swotAnalysis?: Pick<SwotAnalysis, 'id' | 'title' | 'period' | 'scope'>;
+}
+
+export interface SwotSource {
+  id: string;
+  sourceType: SwotSourceType;
+  title: string;
+  publisher?: string | null;
+  referenceCode?: string | null;
+  url?: string | null;
+  publicationDate?: string | null;
+  supplierId?: string | null;
+  createdAt: string;
+  archivedAt?: string | null;
+}
+
+export interface SwotEvidence {
+  id: string;
+  factorId: string;
+  sourceId: string;
+  excerpt: string;
+  locator?: string | null;
+  createdAt: string;
+  source?: SwotSource;
+  factor?: SwotFactor;
+}
+
+export interface CreateSwotSourceInput {
+  sourceType: SwotSourceType;
+  title: string;
+  publisher?: string;
+  referenceCode?: string;
+  url?: string;
+  publicationDate?: string;
+  supplierId?: string;
+}
+
+export interface GenerateSwotReportInput {
+  title: string;
+  scope: SwotScope;
+  period: string;
+  itemId?: string;
+  notes?: string;
+  extraStrengths?: string[];
+  extraWeaknesses?: string[];
+  extraOpportunities?: string[];
+  extraThreats?: string[];
 }
 
 export interface TcoSimulationRequest {
@@ -134,6 +206,19 @@ async function postJson<T>(
   }
   return res.json();
 }
+
+async function patchJson<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'PATCH',
+    headers: getAuthHeaders(),
+    credentials: 'include',
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    throw new Error(formatProcureFitApiError(path, res.status, await readErrorPayload(res)));
+  }
+  return res.json();
+}
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: 'GET',
@@ -167,12 +252,38 @@ export const procureFitApi = {
     postJson<any>('/decision-gate', payload),
   // SWOT
   getSwot: () => getJson<SwotAnalysis[]>('/swot?scope=company-wide'),
-  generateSwot: () =>
-    postJson<SwotAnalysis>(
-      '/swot/generate',
-      { title: 'Phân tích SWOT toàn doanh nghiệp' },
+  getSwotReports: (scope: SwotScope, period: string, itemId?: string) => {
+    const params = new URLSearchParams({ scope, period });
+    if (itemId) params.set('itemId', itemId);
+    return getJson<SwotAnalysis[]>(`/swot/reports?${params.toString()}`);
+  },
+  generateSwot: (payload: GenerateSwotReportInput) =>
+    postJson<SwotAnalysis>('/swot/generate', payload, { includeErrorDetails: true }),
+  getSources: (query: { sourceType?: SwotSourceType; search?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (query.sourceType) params.set('sourceType', query.sourceType);
+    if (query.search?.trim()) params.set('search', query.search.trim());
+    const encodedParams = params.toString();
+    const suffix = encodedParams ? `?${encodedParams}` : '';
+    return getJson<SwotSource[]>(`/sources${suffix}`);
+  },
+  createSource: (payload: CreateSwotSourceInput) =>
+    postJson<SwotSource>('/sources', payload, { includeErrorDetails: true }),
+  archiveSource: (sourceId: string) =>
+    patchJson<SwotSource>(`/sources/${encodeURIComponent(sourceId)}/archive`, {}),
+  getFactorEvidence: (factorId: string) =>
+    getJson<SwotEvidence[]>(`/swot/factors/${encodeURIComponent(factorId)}/evidence`),
+  linkFactorEvidence: (
+    factorId: string,
+    payload: { sourceId: string; excerpt: string; locator?: string },
+  ) =>
+    postJson<SwotEvidence>(
+      `/swot/factors/${encodeURIComponent(factorId)}/evidence`,
+      payload,
       { includeErrorDetails: true },
     ),
+  getSourceEvidence: (sourceId: string) =>
+    getJson<SwotEvidence[]>(`/sources/${encodeURIComponent(sourceId)}/evidence`),
 
   ...strategyGateApi,
 };

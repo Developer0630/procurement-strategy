@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { RoleCode } from '../../common/constants/roles.enum';
@@ -13,8 +23,12 @@ import {
 import {
   ClassifyKraljicDto,
   CreateStrategyOptionDto,
+  CreateSourceDto,
+  CreateSwotEvidenceDto,
   GenerateRecommendationsDto,
   GenerateSwotDto,
+  QuerySourcesDto,
+  QuerySwotReportsDto,
   QueryStrategyRecommendationsDto,
 } from './dto/strategy.dto';
 import { ProcureFitCalculator } from './procurefit-calculator';
@@ -37,10 +51,55 @@ export class StrategyController {
     return this.strategyService.findAllSwot(scope === 'company-wide');
   }
 
+  @Get('swot/reports')
+  findSwotReports(@Query() query: QuerySwotReportsDto) {
+    return this.strategyService.findSwotReports(query);
+  }
+
   @Post('swot/generate')
   @Roles(...WRITE_ROLES)
   generateSwot(@Body() dto: GenerateSwotDto, @Req() req: { user?: { sub?: string } }) {
     return this.strategyService.generateSwot(dto, req.user?.sub);
+  }
+
+  @Get('sources')
+  findSources(@Query() query: QuerySourcesDto) {
+    return this.strategyService.findSources(query);
+  }
+
+  @Post('sources')
+  @Roles(...WRITE_ROLES)
+  createSource(@Body() dto: CreateSourceDto, @Req() req: { user?: { sub?: string } }) {
+    return this.strategyService.createSource(dto, req.user?.sub);
+  }
+
+  @Patch('sources/:sourceId/archive')
+  @Roles(...WRITE_ROLES)
+  archiveSource(
+    @Param('sourceId', ParseUUIDPipe) sourceId: string,
+    @Req() req: { user?: { sub?: string } },
+  ) {
+    return this.strategyService.archiveSource(sourceId, req.user?.sub);
+  }
+
+  @Get('swot/factors/:factorId/evidence')
+  findFactorEvidence(@Param('factorId', ParseUUIDPipe) factorId: string) {
+    return this.strategyService.findFactorEvidence(factorId);
+  }
+
+  @Post('swot/factors/:factorId/evidence')
+  @Roles(...WRITE_ROLES)
+  addSwotEvidence(
+    @Param('factorId', ParseUUIDPipe) factorId: string,
+    @Body() dto: CreateSwotEvidenceDto,
+    @Req() req: { user?: { sub?: string } },
+  ) {
+    return this.strategyService.addSwotEvidence(factorId, dto, req.user?.sub);
+  }
+
+  @Get('sources/:sourceId/evidence')
+  findSourceEvidence(@Param('sourceId', ParseUUIDPipe) sourceId: string) {
+    return this.strategyService.findSourceEvidence(sourceId);
   }
 
   // Kraljic Matrix
