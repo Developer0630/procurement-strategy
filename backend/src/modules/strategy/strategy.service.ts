@@ -1,12 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { createHash } from 'crypto';
-import { DataSource, QueryFailedError, Repository } from 'typeorm';
+import { DataSource, EntityManager, QueryFailedError, Repository } from 'typeorm';
 import { SwotAnalysis } from './entities/swot-analysis.entity';
 import { SwotFactor } from './entities/swot-factor.entity';
 import { Source } from './entities/source.entity';
@@ -36,6 +37,7 @@ import {
 } from './dto/strategy.dto';
 import { TcoSimulateDto } from './dto/procurefit.dto';
 import { ProcureFitCalculator } from './procurefit-calculator';
+import { canonicalizeResearchUrl, researchUrlFingerprint } from '../research/canonical-url';
 
 const DEFAULT_WEIGHTS: OptionCriteriaScores = {
   price: 25,
@@ -51,6 +53,26 @@ type SwotFactorDraft = Pick<
   SwotFactor,
   'quadrant' | 'content' | 'sortOrder' | 'origin' | 'provenance' | 'createdBy'
 >;
+
+export interface ResearchSwotDraft {
+  title: string;
+  period: string;
+  scope: SwotScope;
+  itemId: string | null;
+  strengths: string[];
+  weaknesses: string[];
+  opportunities: string[];
+  threats: string[];
+  metricsSnapshot: Record<string, unknown>;
+  factors: Array<Pick<SwotFactorDraft, 'quadrant' | 'content' | 'sortOrder' | 'origin' | 'provenance'>>;
+}
+
+export interface AcceptedResearchSwotFactor {
+  quadrant: SwotQuadrant;
+  content: string;
+  provenance: Record<string, unknown>;
+  evidence: Array<{ sourceId: string; excerpt: string }>;
+}
 
 const SWOT_REPORT_RELATIONS = [
   'item',
@@ -206,6 +228,29 @@ export class StrategyService {
     if (dto.sourceType === SourceType.WEBSITE && !dto.url) {
       throw new BadRequestException('url is required for WEBSITE sources.');
     }
+    let url: string | null = null;
+    let canonicalUrlHash: string | null = null;
+    if (dto.url?.trim()) {
+      try {
+        url = canonicalizeResearchUrl(dto.url.trim());
+        canonicalUrlHash = researchUrlFingerprint(url);
+      } catch (error) {
+        throw new BadRequestException(
+          error instanceof Error ? error.message : 'URL không hợp lệ.',
+        );
+      }
+      const existing = await this.sourceRepo.findOne({
+        where: { canonicalUrlHash },
+        withDeleted: true,
+      });
+      if (existing?.archivedAt) {
+        throw new ConflictException({
+          error: 'SOURCE_ARCHIVED',
+          message: `URL đã thuộc Source archived (${existing.id}); hệ thống không tự khôi phục hoặc tạo bản sao.`,
+        });
+      }
+      if (existing) return existing;
+    }
     if (dto.supplierId) {
       const supplier = await this.supplierRepo.findOne({
         where: { id: dto.supplierId },
@@ -213,15 +258,33 @@ export class StrategyService {
       if (!supplier) throw new NotFoundException('Không tìm thấy nhà cung cấp');
     }
 
-    const source = await this.sourceRepo.save(
-      this.sourceRepo.create({
-        ...dto,
-        url: dto.url?.trim() || null,
-        publisher: dto.publisher?.trim() || null,
-        referenceCode: dto.referenceCode?.trim() || null,
-        createdBy: userId ?? null,
-      }),
-    );
+    let source: Source;
+    try {
+      source = await this.sourceRepo.save(
+        this.sourceRepo.create({
+          ...dto,
+          url,
+          canonicalUrlHash,
+          publisher: dto.publisher?.trim() || null,
+          referenceCode: dto.referenceCode?.trim() || null,
+          createdBy: userId ?? null,
+        }),
+      );
+    } catch (error) {
+      if (!isUniqueConstraintViolation(error) || !canonicalUrlHash) throw error;
+      const concurrentSource = await this.sourceRepo.findOne({
+        where: { canonicalUrlHash },
+        withDeleted: true,
+      });
+      if (!concurrentSource) throw error;
+      if (concurrentSource.archivedAt) {
+        throw new ConflictException({
+          error: 'SOURCE_ARCHIVED',
+          message: `URL đã thuộc Source archived (${concurrentSource.id}); hệ thống không tự khôi phục hoặc tạo bản sao.`,
+        });
+      }
+      return concurrentSource;
+    }
     await this.auditLogsService.log({
       userId: userId ?? null,
       action: 'CREATE_SOURCE',
@@ -427,6 +490,150 @@ export class StrategyService {
     });
 
     return saved;
+  }
+
+  async buildResearchSwotDraft(
+    scope: SwotScope,
+    period: string,
+    itemId?: string,
+  ): Promise<ResearchSwotDraft> {
+    if (!period.trim()) throw new BadRequestException('period is required.');
+    if (scope === SwotScope.PRODUCT && !itemId) {
+      throw new BadRequestException('itemId is required for PRODUCT SWOT generation.');
+    }
+    if (scope === SwotScope.COMPANY_WIDE && itemId) {
+      throw new BadRequestException('itemId must not be supplied for COMPANY_WIDE SWOT generation.');
+    }
+
+    const generated = scope === SwotScope.PRODUCT
+      ? await this.generateProductSwot(itemId!, period)
+      : await this.generateCompanySwot(period);
+    const factors: ResearchSwotDraft['factors'] = [];
+    for (const [quadrant, field] of [
+      [SwotQuadrant.STRENGTHS, 'strengths'],
+      [SwotQuadrant.WEAKNESSES, 'weaknesses'],
+      [SwotQuadrant.OPPORTUNITIES, 'opportunities'],
+      [SwotQuadrant.THREATS, 'threats'],
+    ] as const) {
+      generated[field].forEach((content, sortOrder) => {
+        factors.push({
+          quadrant,
+          content,
+          sortOrder,
+          origin: SwotFactorOrigin.RULE_GENERATED,
+          provenance: generated.provenance[field][sortOrder] ?? null,
+        });
+      });
+    }
+
+    const categories = {
+      strengths: [...generated.strengths],
+      weaknesses: [...generated.weaknesses],
+      opportunities: [...generated.opportunities],
+      threats: [...generated.threats],
+    };
+    return {
+      title: `${scope === SwotScope.PRODUCT ? 'SWOT sản phẩm' : 'SWOT toàn doanh nghiệp'} — ${period} — AI Research`,
+      period,
+      scope,
+      itemId: scope === SwotScope.PRODUCT ? itemId! : null,
+      ...categories,
+      metricsSnapshot: generated.metricsSnapshot,
+      factors,
+    };
+  }
+
+  async persistResearchSwotVersion(
+    manager: EntityManager,
+    draft: ResearchSwotDraft,
+    acceptedFactors: AcceptedResearchSwotFactor[],
+    userId: string,
+  ): Promise<SwotAnalysis> {
+    const categories = {
+      strengths: [...draft.strengths],
+      weaknesses: [...draft.weaknesses],
+      opportunities: [...draft.opportunities],
+      threats: [...draft.threats],
+    };
+    const factorField: Record<SwotQuadrant, keyof typeof categories> = {
+      [SwotQuadrant.STRENGTHS]: 'strengths',
+      [SwotQuadrant.WEAKNESSES]: 'weaknesses',
+      [SwotQuadrant.OPPORTUNITIES]: 'opportunities',
+      [SwotQuadrant.THREATS]: 'threats',
+    };
+    const nextSortOrder = new Map<SwotQuadrant, number>();
+    for (const factor of draft.factors) {
+      nextSortOrder.set(
+        factor.quadrant,
+        Math.max(nextSortOrder.get(factor.quadrant) ?? 0, factor.sortOrder + 1),
+      );
+    }
+    for (const factor of acceptedFactors) {
+      categories[factorField[factor.quadrant]].push(factor.content);
+    }
+
+    const reportRepository = manager.getRepository(SwotAnalysis);
+    const factorRepository = manager.getRepository(SwotFactor);
+    const evidenceRepository = manager.getRepository(SwotEvidence);
+    const report = await reportRepository.save(
+      reportRepository.create({
+        title: draft.title,
+        period: draft.period,
+        scope: draft.scope,
+        itemId: draft.itemId,
+        ...categories,
+        metricsSnapshot: draft.metricsSnapshot,
+        notes: 'AI Research factors were reviewed by a user; linked sources are not independently verified.',
+        createdBy: userId,
+      }),
+    );
+
+    const baseFactors = draft.factors.map((factor) =>
+      factorRepository.create({
+        ...factor,
+        swotAnalysisId: report.id,
+        createdBy: userId,
+      }),
+    );
+    const savedBaseFactors = baseFactors.length
+      ? await factorRepository.save(baseFactors)
+      : [];
+
+    const savedResearchFactors: SwotFactor[] = [];
+    for (const accepted of acceptedFactors) {
+      const factor = await factorRepository.save(
+        factorRepository.create({
+          swotAnalysisId: report.id,
+          quadrant: accepted.quadrant,
+          content: accepted.content,
+          sortOrder: nextSortOrder.get(accepted.quadrant) ?? 0,
+          origin: SwotFactorOrigin.AI_RESEARCH,
+          provenance: accepted.provenance,
+          createdBy: userId,
+        }),
+      );
+      nextSortOrder.set(accepted.quadrant, factor.sortOrder + 1);
+      savedResearchFactors.push(factor);
+      if (accepted.evidence.length) {
+        await evidenceRepository.save(
+          accepted.evidence.map(({ sourceId, excerpt }) =>
+            evidenceRepository.create({
+              factorId: factor.id,
+              sourceId,
+              excerpt,
+              locator: null,
+              evidenceFingerprint: createHash('sha256')
+                .update(`\0${excerpt.trim()}`)
+                .digest('hex'),
+              createdBy: userId,
+            }),
+          ),
+        );
+      }
+    }
+
+    report.factors = [...savedBaseFactors, ...savedResearchFactors];
+    return report;
   }
 
   private async generateCompanySwot(period: string) {

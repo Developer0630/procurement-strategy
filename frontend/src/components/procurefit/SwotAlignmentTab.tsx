@@ -11,6 +11,7 @@ import {
 import { Radar } from 'react-chartjs-2';
 import { AlertTriangle, CheckCircle2, Plus, Archive, ExternalLink } from 'lucide-react';
 import type { FormEvent } from 'react';
+import { ResearchSection } from './ResearchSection';
 import {
   procureFitApi,
   type SwotAnalysis,
@@ -439,6 +440,20 @@ export function SwotAlignmentTab({
           </div>
         </div>
       )}
+
+      <ResearchSection
+        scope={swotScope}
+        itemId={swotScope === 'PRODUCT' ? selectedItem?.id ?? undefined : undefined}
+        itemLabel={
+          selectedItem?.code && selectedItem.name
+            ? `${selectedItem.code} — ${selectedItem.name}`
+            : undefined
+        }
+        period={period}
+        onSourcesChanged={() => void loadSources()}
+        onSwotImported={() => void loadSwot()}
+      />
+
       <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

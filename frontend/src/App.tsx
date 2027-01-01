@@ -11,6 +11,7 @@ import { AuditLogsPage } from './pages/AuditLogsPage';
 import { MasterDataPage } from './pages/MasterDataPage';
 
 import ProcureFitPage from './pages/ProcureFitPage';
+import { CompanyProfilePage } from './pages/CompanyProfilePage';
 
 const DashboardPlaceholder: React.FC = () => {
   const { user, logout, hasRole } = useAuth();
@@ -30,6 +31,9 @@ const DashboardPlaceholder: React.FC = () => {
         <div className="flex items-center gap-4 text-sm">
           <Link to="/strategy" className="text-blue-600 hover:underline">
             Chiến lược
+          </Link>
+          <Link to="/company-profile" className="text-blue-600 hover:underline">
+            Hồ sơ doanh nghiệp
           </Link>
           
 
@@ -88,6 +92,7 @@ export function App() {
             <Route path="/" element={<DashboardPlaceholder />} />
             <Route path="/change-password" element={<ChangePasswordPage />} />
             <Route path="/strategy" element={<ProcureFitPage />} />
+            <Route path="/company-profile" element={<CompanyProfilePage />} />
             
           </Route>
 

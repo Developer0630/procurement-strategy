@@ -35,4 +35,8 @@ export const envValidationSchema = Joi.object({
   BOOTSTRAP_ADMIN_EMAIL: Joi.string().email().max(255).optional().allow(''),
   BOOTSTRAP_ADMIN_PASSWORD: Joi.string().min(10).max(128).optional().allow(''),
   BOOTSTRAP_ADMIN_FULL_NAME: Joi.string().min(2).max(150).optional().allow(''),
+
+  TAVILY_API_KEY: Joi.string().max(512).optional().allow(''),
+  GEMINI_API_KEY: Joi.string().max(512).optional().allow(''),
+  GEMINI_MODEL: Joi.string().trim().min(1).max(100).default('gemini-3.8-flash'),
 });

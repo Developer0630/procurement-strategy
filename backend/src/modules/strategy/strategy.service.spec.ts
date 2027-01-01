@@ -515,6 +515,34 @@ describe('StrategyService', () => {
     }, 'user-1')).resolves.toBe(concurrentDuplicate);
   });
 
+  it('deduplicates concurrent Source creation by canonical URL', async () => {
+    const { service, sourceRepository, auditLogsService } = createService();
+    const existing = Object.assign(new Source(), { id: 'source-existing', archivedAt: null });
+    sourceRepository.findOne = jest.fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(existing);
+    sourceRepository.save = jest.fn().mockRejectedValue(
+      new QueryFailedError(
+        'INSERT',
+        [],
+        Object.assign(new Error('duplicate'), { code: 'ER_DUP_ENTRY' }),
+      ),
+    );
+
+    await expect(service.createSource({
+      sourceType: SourceType.WEBSITE,
+      title: 'Market page',
+      url: 'https://example.test/report?utm_source=campaign&z=2&a=1',
+    }, 'user-1')).resolves.toBe(existing);
+
+    expect(sourceRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      url: 'https://example.test/report?a=1&z=2',
+      canonicalUrlHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+    }));
+    expect(sourceRepository.findOne).toHaveBeenCalledTimes(2);
+    expect(auditLogsService.log).not.toHaveBeenCalled();
+  });
+
   it('retrieves evidence from both the factor and source directions, including archived sources', async () => {
     const { service, factorRepository, sourceRepository, evidenceRepository } = createService();
     factorRepository.findOne = jest.fn().mockResolvedValue(

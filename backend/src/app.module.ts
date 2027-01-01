@@ -12,6 +12,8 @@ import { RolesGuard } from './common/guards/roles.guard';
 import { AuditLogsModule } from './modules/audit-logs/audit-logs.module';
 import { MasterDataModule } from './modules/master-data/master-data.module';
 import { StrategyModule } from './modules/strategy/strategy.module';
+import { CompanyProfileModule } from './modules/company-profile/company-profile.module';
+import { ResearchModule } from './modules/research/research.module';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -32,6 +34,8 @@ import { StrategyModule } from './modules/strategy/strategy.module';
     AuditLogsModule,
     MasterDataModule,
     StrategyModule,
+    CompanyProfileModule,
+    ResearchModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: JwtAuthGuard },

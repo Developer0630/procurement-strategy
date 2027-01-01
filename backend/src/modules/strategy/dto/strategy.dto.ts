@@ -82,7 +82,7 @@ export class CreateSourceDto {
 
   @IsString()
   @IsNotEmpty()
-  @MaxLength(200)
+  @MaxLength(500)
   title: string;
 
   @IsOptional()

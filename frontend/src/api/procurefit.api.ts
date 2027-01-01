@@ -37,7 +37,7 @@ export interface SwotAnalysis {
 
 export type SwotScope = 'COMPANY_WIDE' | 'PRODUCT';
 export type SwotQuadrant = 'STRENGTHS' | 'WEAKNESSES' | 'OPPORTUNITIES' | 'THREATS';
-export type SwotFactorOrigin = 'RULE_GENERATED' | 'USER_ENTERED' | 'LEGACY_UNATTRIBUTED';
+export type SwotFactorOrigin = 'RULE_GENERATED' | 'USER_ENTERED' | 'AI_RESEARCH' | 'LEGACY_UNATTRIBUTED';
 export type SwotSourceType =
   | 'INTERNAL_DOCUMENT'
   | 'MARKET_REPORT'
@@ -68,6 +68,94 @@ export interface SwotSource {
   supplierId?: string | null;
   createdAt: string;
   archivedAt?: string | null;
+}
+
+export type ResearchRunStatus =
+  | 'CREATED'
+  | 'SEARCHING'
+  | 'SEARCHED'
+  | 'SYNTHESIZING'
+  | 'SYNTHESIZED'
+  | 'SEARCH_FAILED'
+  | 'SYNTHESIS_FAILED';
+export type ResearchResultOrigin = 'TAVILY' | 'MANUAL' | 'UPLOAD';
+export type ResearchClaimType = 'FACT' | 'INFERENCE' | 'UNVERIFIED';
+export type ResearchReviewStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED';
+
+export interface ResearchResult {
+  id: string;
+  origin: ResearchResultOrigin;
+  title: string;
+  url?: string | null;
+  snippet: string;
+  publisher?: string | null;
+  domain?: string | null;
+  publicationDate?: string | null;
+  countryCode?: string | null;
+  providerResultId?: string | null;
+  retrievedAt: string;
+  sourceId?: string | null;
+}
+
+export interface ResearchSuggestion {
+  id: string;
+  quadrant: SwotQuadrant;
+  claimType: ResearchClaimType;
+  suggestedFactor: string;
+  explanation: string;
+  reviewStatus: ResearchReviewStatus;
+  reviewedFactor?: string | null;
+  reviewedQuadrant?: SwotQuadrant | null;
+  evidence: Array<{ resultId: string; excerpt: string }>;
+}
+
+export interface ResearchRun {
+  id: string;
+  query: string;
+  scope: SwotScope;
+  itemId?: string | null;
+  period: string;
+  status: ResearchRunStatus;
+  requestedFilters?: { year?: number; countryCode?: string } | null;
+  appliedFilters?: {
+    year?: string;
+    country?: string;
+    unknownPublishedDateExcluded?: boolean;
+  } | null;
+  providerErrorCode?: string | null;
+  llmErrorCode?: string | null;
+  retrievedAt?: string | null;
+  outputSwotId?: string | null;
+  results?: ResearchResult[];
+  suggestions?: ResearchSuggestion[];
+  createdAt: string;
+}
+
+export interface CreateResearchRunRequest {
+  query: string;
+  scope: SwotScope;
+  itemId?: string;
+  period: string;
+  filters?: { year?: number; countryCode?: string };
+}
+
+export interface ResearchDecisionRequest {
+  suggestionId: string;
+  status: 'ACCEPTED' | 'REJECTED';
+  quadrant?: SwotQuadrant;
+  reviewedFactor?: string;
+  evidenceResultIds: string[];
+}
+
+export class ResearchApiError extends Error {
+  constructor(
+    readonly statusCode: number,
+    readonly errorCode: string | null,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ResearchApiError';
+  }
 }
 
 export interface SwotEvidence {
@@ -229,6 +317,50 @@ async function getJson<T>(path: string): Promise<T> {
   }
   return res.json();
 }
+
+async function researchRequest<T>(
+  path: string,
+  method: 'GET' | 'POST',
+  body?: unknown,
+  file?: File,
+): Promise<T> {
+  let headers: Record<string, string>;
+  if (file) {
+    const token = localStorage.getItem(TOKEN_KEY);
+    headers = token ? { Authorization: `Bearer ${token}` } : {};
+  } else {
+    headers = getAuthHeaders();
+  }
+  const requestBody = file
+    ? (() => {
+        const form = new FormData();
+        form.append('file', file);
+        return form;
+      })()
+    : body === undefined ? undefined : JSON.stringify(body);
+  const response = await fetch(`${API_BASE}${path}`, {
+    method,
+    headers,
+    credentials: 'include',
+    ...(requestBody !== undefined ? { body: requestBody } : {}),
+  });
+  if (!response.ok) {
+    const payload = await readErrorPayload(response);
+    const error = typeof payload === 'object' && payload !== null
+      ? payload as Record<string, unknown>
+      : {};
+    const message = typeof error.message === 'string'
+      ? error.message
+      : formatProcureFitApiError(path, response.status, payload);
+    throw new ResearchApiError(
+      response.status,
+      typeof error.error === 'string' ? error.error : null,
+      message,
+    );
+  }
+  return response.json() as Promise<T>;
+}
+
 export const procureFitApi = {
   loadMasterData: (): Promise<ProcureFitMasterData> =>
     loadProcureFitMasterData({
@@ -284,6 +416,73 @@ export const procureFitApi = {
     ),
   getSourceEvidence: (sourceId: string) =>
     getJson<SwotEvidence[]>(`/sources/${encodeURIComponent(sourceId)}/evidence`),
+  getResearchRuns: (limit = 20) =>
+    researchRequest<ResearchRun[]>(`/research/runs?limit=${limit}`, 'GET'),
+  getResearchRun: (runId: string) =>
+    researchRequest<ResearchRun>(`/research/runs/${encodeURIComponent(runId)}`, 'GET'),
+  createResearchRun: (payload: CreateResearchRunRequest) =>
+    researchRequest<ResearchRun>('/research/runs', 'POST', payload),
+  searchResearchRun: (runId: string) =>
+    researchRequest<ResearchRun>(`/research/runs/${encodeURIComponent(runId)}/search`, 'POST', {}),
+  addManualResearchSource: (
+    runId: string,
+    payload: {
+      title: string;
+      url: string;
+      excerpt: string;
+      publisher?: string;
+      publicationDate?: string;
+      countryCode?: string;
+    },
+  ) =>
+    researchRequest<ResearchResult>(
+      `/research/runs/${encodeURIComponent(runId)}/manual-sources`,
+      'POST',
+      payload,
+    ),
+  uploadResearchText: (runId: string, file: File) =>
+    researchRequest<ResearchResult>(
+      `/research/runs/${encodeURIComponent(runId)}/uploads`,
+      'POST',
+      undefined,
+      file,
+    ),
+  suggestResearchQueries: (payload: { scope: SwotScope; period: string; itemId?: string }) =>
+    researchRequest<{ suggestions: string[] }>('/research/query-suggestions', 'POST', payload),
+  synthesizeResearch: (
+    runId: string,
+    payload: {
+      resultIds: string[];
+      confirmSourceDataSharing: boolean;
+      confirmUploadDataSharing: boolean;
+    },
+  ) =>
+    researchRequest<{ runId: string; status: ResearchRunStatus; suggestions: ResearchSuggestion[] }>(
+      `/research/runs/${encodeURIComponent(runId)}/synthesis`,
+      'POST',
+      payload,
+    ),
+  saveResearchSources: (runId: string, resultIds: string[]) =>
+    researchRequest<SwotSource[]>(
+      `/research/runs/${encodeURIComponent(runId)}/sources`,
+      'POST',
+      { resultIds },
+    ),
+  reviewResearchSuggestions: (runId: string, decisions: ResearchDecisionRequest[]) =>
+    researchRequest<ResearchRun>(
+      `/research/runs/${encodeURIComponent(runId)}/review`,
+      'POST',
+      { decisions },
+    ),
+  importResearchSwot: (runId: string) =>
+    researchRequest<{
+      runId: string;
+      reportId: string;
+      scope: SwotScope;
+      itemId: string | null;
+      period: string;
+      alreadyImported: boolean;
+    }>(`/research/runs/${encodeURIComponent(runId)}/swot`, 'POST', {}),
 
   ...strategyGateApi,
 };

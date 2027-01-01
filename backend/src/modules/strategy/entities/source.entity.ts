@@ -19,6 +19,7 @@ import { SwotEvidence } from './swot-evidence.entity';
 @Index('IDX_sources_type_publication', ['sourceType', 'publicationDate'])
 @Index('IDX_sources_supplier', ['supplierId'])
 @Index('IDX_sources_archived_at', ['archivedAt'])
+@Index('UQ_sources_canonical_url_hash', ['canonicalUrlHash'], { unique: true })
 @Check(
   'CHK_sources_type',
   "source_type IN ('INTERNAL_DOCUMENT', 'MARKET_REPORT', 'WEBSITE', 'SUPPLIER_REPORT', 'EXTERNAL_RESEARCH', 'OTHER')",
@@ -30,7 +31,7 @@ export class Source {
   @Column({ name: 'source_type', type: 'varchar', length: 40 })
   sourceType: SourceType;
 
-  @Column({ type: 'varchar', length: 200 })
+  @Column({ type: 'varchar', length: 500 })
   title: string;
 
   @Column({ type: 'varchar', length: 255, nullable: true })
@@ -41,6 +42,9 @@ export class Source {
 
   @Column({ type: 'varchar', length: 2048, nullable: true })
   url?: string | null;
+
+  @Column({ name: 'canonical_url_hash', type: 'char', length: 64, nullable: true })
+  canonicalUrlHash?: string | null;
 
   @Column({ name: 'reference_code', type: 'varchar', length: 120, nullable: true })
   referenceCode?: string | null;

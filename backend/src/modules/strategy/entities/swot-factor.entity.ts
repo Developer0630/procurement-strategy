@@ -26,7 +26,7 @@ import { SwotFactorOrigin, SwotQuadrant } from './swot.enums';
 )
 @Check(
   'CHK_swot_factors_origin',
-  "origin IN ('RULE_GENERATED', 'USER_ENTERED', 'LEGACY_UNATTRIBUTED')",
+  "origin IN ('RULE_GENERATED', 'USER_ENTERED', 'AI_RESEARCH', 'LEGACY_UNATTRIBUTED')",
 )
 @Check('CHK_swot_factors_sort_order', 'sort_order >= 0')
 export class SwotFactor {

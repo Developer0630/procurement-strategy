@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     LayoutDashboard,
     Package,
@@ -36,6 +36,11 @@ import { Link } from 'react-router-dom';
 import { SwotAlignmentTab } from '../components/procurefit/SwotAlignmentTab';
 import { TcoSimulatorTab } from '../components/procurefit/TcoSimulatorTab';
 import { StrategyGateTab } from '../components/procurefit/StrategyGateTab';
+import { companyProfileApi } from '../api/company-profile.api';
+import {
+    CompanyProfileHeaderStatus,
+    type CompanyProfileHeaderState,
+} from '../components/procurefit/CompanyProfileHeaderStatus';
 ChartJS.register(LinearScale, PointElement, ArcElement, Tooltip, Legend);
 
 type TabKey = 'dashboard' | 'items' | 'swot' | 'tco' | 'strategy';
@@ -157,6 +162,9 @@ export default function ProcureFitPage() {
     const [loadingItems, setLoadingItems] = useState(true);
     const [analysisPeriod, setAnalysisPeriod] = useState('');
     const [selectedCode, setSelectedCode] = useState('');
+    const [companyProfileState, setCompanyProfileState] = useState<CompanyProfileHeaderState>({
+        status: 'loading',
+    });
     const [kraljicData, setKraljicData] = useState<KraljicRelativeResult[]>([]);
     const [kraljicDataKey, setKraljicDataKey] = useState<string | null>(null);
     const [kraljicError, setKraljicError] = useState<string | null>(null);
@@ -215,6 +223,23 @@ export default function ProcureFitPage() {
         kraljicDataKey === analysisKey;
     const [itemSearch, setItemSearch] = useState('');
     const [itemRiskFilter, setItemRiskFilter] = useState<'ALL' | 'High' | 'Medium' | 'Low'>('ALL');
+
+    const loadCompanyProfile = useCallback(async () => {
+        setCompanyProfileState({ status: 'loading' });
+        try {
+            const profile = await companyProfileApi.get();
+            setCompanyProfileState(
+                profile ? { status: 'configured', profile } : { status: 'unconfigured' },
+            );
+        } catch (error: unknown) {
+            console.error('Company Profile loading failed:', error);
+            setCompanyProfileState({ status: 'error' });
+        }
+    }, []);
+
+    useEffect(() => {
+        void loadCompanyProfile();
+    }, [loadCompanyProfile]);
 
     const filteredItems = useMemo(() => {
         return items.filter((i) => {
@@ -438,7 +463,10 @@ export default function ProcureFitPage() {
                             ProcureFit AI
                         </h1>
                         <p className="text-xs text-slate-500">
-                            ABC Plastics • Ngành nhựa • Việt Nam
+                            <CompanyProfileHeaderStatus
+                                state={companyProfileState}
+                                onRetry={() => void loadCompanyProfile()}
+                            />
                             {selectedCode && <> • Đang chọn: <strong>{selectedCode}</strong></>}
                         </p>
                         <span
@@ -453,6 +481,12 @@ export default function ProcureFitPage() {
                         </span>
                     </div>
                     <div className="flex items-center gap-2">
+                        <Link
+                            to="/company-profile"
+                            className="inline-flex items-center rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                            Hồ sơ doanh nghiệp
+                        </Link>
                         <button
                             onClick={() => window.print()}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-900 hover:bg-slate-800 text-white"

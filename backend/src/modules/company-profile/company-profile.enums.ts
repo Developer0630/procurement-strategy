@@ -1,0 +1,22 @@
+export enum CompanySizeBand {
+  MICRO = 'MICRO',
+  SMALL = 'SMALL',
+  MEDIUM = 'MEDIUM',
+  LARGE = 'LARGE',
+  ENTERPRISE = 'ENTERPRISE',
+  UNSPECIFIED = 'UNSPECIFIED',
+}
+
+export enum ProcurementModel {
+  CENTRALIZED = 'CENTRALIZED',
+  DECENTRALIZED = 'DECENTRALIZED',
+  HYBRID = 'HYBRID',
+  UNSPECIFIED = 'UNSPECIFIED',
+}
+
+export enum CompanyProfileRevisionAction {
+  CREATED = 'CREATED',
+  UPDATED = 'UPDATED',
+  DELETED = 'DELETED',
+  RESTORED = 'RESTORED',
+}

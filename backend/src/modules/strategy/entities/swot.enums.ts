@@ -13,6 +13,7 @@ export enum SwotQuadrant {
 export enum SwotFactorOrigin {
   RULE_GENERATED = 'RULE_GENERATED',
   USER_ENTERED = 'USER_ENTERED',
+  AI_RESEARCH = 'AI_RESEARCH',
   LEGACY_UNATTRIBUTED = 'LEGACY_UNATTRIBUTED',
 }
 

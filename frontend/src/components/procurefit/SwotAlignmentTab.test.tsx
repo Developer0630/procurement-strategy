@@ -27,6 +27,17 @@ const {
   linkFactorEvidence,
   getSourceEvidence,
   alignmentGap,
+  getResearchRuns,
+  getResearchRun,
+  createResearchRun,
+  searchResearchRun,
+  addManualResearchSource,
+  uploadResearchText,
+  suggestResearchQueries,
+  synthesizeResearch,
+  saveResearchSources,
+  reviewResearchSuggestions,
+  importResearchSwot,
 } = vi.hoisted(() => ({
   getSwotReports: vi.fn(),
   generateSwot: vi.fn(),
@@ -37,6 +48,17 @@ const {
   linkFactorEvidence: vi.fn(),
   getSourceEvidence: vi.fn(),
   alignmentGap: vi.fn(),
+  getResearchRuns: vi.fn(),
+  getResearchRun: vi.fn(),
+  createResearchRun: vi.fn(),
+  searchResearchRun: vi.fn(),
+  addManualResearchSource: vi.fn(),
+  uploadResearchText: vi.fn(),
+  suggestResearchQueries: vi.fn(),
+  synthesizeResearch: vi.fn(),
+  saveResearchSources: vi.fn(),
+  reviewResearchSuggestions: vi.fn(),
+  importResearchSwot: vi.fn(),
 }));
 
 vi.mock('../../api/procurefit.api', () => ({
@@ -50,11 +72,26 @@ vi.mock('../../api/procurefit.api', () => ({
     linkFactorEvidence,
     getSourceEvidence,
     alignmentGap,
+    getResearchRuns,
+    getResearchRun,
+    createResearchRun,
+    searchResearchRun,
+    addManualResearchSource,
+    uploadResearchText,
+    suggestResearchQueries,
+    synthesizeResearch,
+    saveResearchSources,
+    reviewResearchSuggestions,
+    importResearchSwot,
   },
 }));
 
 vi.mock('react-chartjs-2', () => ({
   Radar: () => <div data-testid="swot-radar" />,
+}));
+
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ hasRole: () => true }),
 }));
 
 function createItem(id: string, code: string): ProcureFitItem {
@@ -117,6 +154,17 @@ describe('SwotAlignmentTab', () => {
     linkFactorEvidence.mockReset();
     getSourceEvidence.mockReset().mockResolvedValue([]);
     alignmentGap.mockReset().mockResolvedValue({ conflictCount: 0, avgSpread: 0, details: [] });
+    getResearchRuns.mockReset().mockResolvedValue([]);
+    getResearchRun.mockReset();
+    createResearchRun.mockReset();
+    searchResearchRun.mockReset();
+    addManualResearchSource.mockReset();
+    uploadResearchText.mockReset();
+    suggestResearchQueries.mockReset();
+    synthesizeResearch.mockReset();
+    saveResearchSources.mockReset();
+    reviewResearchSuggestions.mockReset();
+    importResearchSwot.mockReset();
   });
 
   afterEach(() => {
@@ -140,6 +188,20 @@ describe('SwotAlignmentTab', () => {
         itemId: 'item-1',
       }));
     });
+  });
+
+  it('renders Research after Alignment Gap and before SWOT content', async () => {
+    render(<SwotAlignmentTab selectedCode="P-01" selectedItem={createItem('item-1', 'P-01')} period="2027" />);
+
+    const alignment = screen.getByText(/Chấm điểm Alignment Gap/);
+    const research = await screen.findByRole('heading', {
+      name: 'Trợ lý Nghiên cứu AI & Quản lý Nguồn',
+    });
+    const swot = screen.getByRole('heading', { name: /SWOT —/ });
+
+    expect(alignment.compareDocumentPosition(research) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(research.compareDocumentPosition(swot) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(getResearchRuns).toHaveBeenCalledWith(50);
   });
 
   it('does not render company-wide reports after switching to product scope', async () => {
