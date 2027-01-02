@@ -7,6 +7,7 @@ import {
 } from '../database/database.constants';
 
 export interface DatabaseEnv {
+  DATABASE_URL?: string;
   DB_TYPE?: string;
   DB_HOST?: string;
   DB_PORT?: string;
@@ -15,7 +16,48 @@ export interface DatabaseEnv {
   DB_DATABASE?: string;
   DB_LOGGING?: string;
   DB_SSL?: string;
+  DB_SSL_REJECT_UNAUTHORIZED?: string;
   DB_ALLOW_PUBLIC_KEY_RETRIEVAL?: string;
+}
+
+function parseDatabaseUrl(rawUrl: string): {
+  dbType: SupportedDbType;
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+  database: string;
+} {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('Invalid DATABASE_URL format');
+  }
+
+  const protocol = parsed.protocol.replace(/:$/, '').toLowerCase();
+  const dbType: SupportedDbType =
+    protocol === 'postgres' || protocol === 'postgresql'
+      ? 'postgres'
+      : protocol === 'mysql'
+        ? 'mysql'
+        : resolveDbType(protocol);
+
+  const host = parsed.hostname;
+  const port = parsed.port
+    ? Number.parseInt(parsed.port, 10)
+    : DEFAULT_DB_PORTS[dbType];
+  const username = decodeURIComponent(parsed.username);
+  const password = decodeURIComponent(parsed.password);
+  const database = parsed.pathname.replace(/^\/+/, '');
+
+  if (!host || !username || !password || !database) {
+    throw new Error(
+      'DATABASE_URL must include host, username, password, and database name',
+    );
+  }
+
+  return { dbType, host, port, username, password, database };
 }
 
 function requireEnv(env: DatabaseEnv, key: keyof DatabaseEnv): string {
@@ -38,16 +80,30 @@ export function buildDataSourceOptions(
     includeEntitiesGlob?: boolean;
   },
 ): DataSourceOptions {
-  const dbType = options?.dbTypeOverride ?? resolveDbType(env.DB_TYPE);
-  const host = requireEnv(env, 'DB_HOST');
-  const port = env.DB_PORT
-    ? Number.parseInt(env.DB_PORT, 10)
-    : DEFAULT_DB_PORTS[dbType];
-  const username = requireEnv(env, 'DB_USERNAME');
-  const password = requireEnv(env, 'DB_PASSWORD');
-  const database = requireEnv(env, 'DB_DATABASE');
+  const rawUrl = env.DATABASE_URL?.trim();
+  const parsedUrl = rawUrl ? parseDatabaseUrl(rawUrl) : null;
+
+  const dbType =
+    options?.dbTypeOverride ??
+    (env.DB_TYPE ? resolveDbType(env.DB_TYPE) : parsedUrl?.dbType ?? resolveDbType(undefined));
+  const host = parsedUrl ? parsedUrl.host : requireEnv(env, 'DB_HOST');
+  const port = parsedUrl
+    ? parsedUrl.port
+    : env.DB_PORT
+      ? Number.parseInt(env.DB_PORT, 10)
+      : DEFAULT_DB_PORTS[dbType];
+  const username = parsedUrl
+    ? parsedUrl.username
+    : requireEnv(env, 'DB_USERNAME');
+  const password = parsedUrl
+    ? parsedUrl.password
+    : requireEnv(env, 'DB_PASSWORD');
+  const database = parsedUrl
+    ? parsedUrl.database
+    : requireEnv(env, 'DB_DATABASE');
   const logging = env.DB_LOGGING === 'true';
   const sslEnabled = env.DB_SSL === 'true';
+  const sslRejectUnauthorized = env.DB_SSL_REJECT_UNAUTHORIZED !== 'false';
   const allowPublicKeyRetrieval =
     env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL === 'true';
 
@@ -85,7 +141,7 @@ export function buildDataSourceOptions(
     return {
       ...commonOptions,
       type: 'postgres',
-      ssl: sslEnabled ? { rejectUnauthorized: true } : false,
+      ssl: sslEnabled ? { rejectUnauthorized: sslRejectUnauthorized } : false,
       extra: {
         // Ensure every PostgreSQL session operates strictly in UTC.
         options: '-c timezone=UTC',
@@ -99,7 +155,7 @@ export function buildDataSourceOptions(
     charset: 'utf8mb4',
     // Enforce UTC interpretation in mysql2 driver for DATETIME(6) values.
     timezone: 'Z',
-    ssl: sslEnabled ? { rejectUnauthorized: true } : undefined,
+    ssl: sslEnabled ? { rejectUnauthorized: sslRejectUnauthorized } : undefined,
     // Required for MySQL 8.4 caching_sha2_password over non-TLS local/private Docker networks.
     extra:
       !sslEnabled && allowPublicKeyRetrieval

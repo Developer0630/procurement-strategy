@@ -14,6 +14,7 @@ import { MasterDataModule } from './modules/master-data/master-data.module';
 import { StrategyModule } from './modules/strategy/strategy.module';
 import { CompanyProfileModule } from './modules/company-profile/company-profile.module';
 import { ResearchModule } from './modules/research/research.module';
+import { TowsStrategyModule } from './modules/tows-strategy/tows-strategy.module';
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -36,6 +37,7 @@ import { ResearchModule } from './modules/research/research.module';
     StrategyModule,
     CompanyProfileModule,
     ResearchModule,
+    TowsStrategyModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: JwtAuthGuard },

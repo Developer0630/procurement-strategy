@@ -23,6 +23,16 @@ async function bootstrap(): Promise<void> {
     'http://localhost:5173',
   ]);
   const nodeEnv = configService.get<string>('app.nodeEnv', 'development');
+  const trustProxy = configService.get<boolean>('TRUST_PROXY', false);
+  const enableSwagger = configService.get<boolean>('ENABLE_SWAGGER', false);
+
+  if (nodeEnv === 'production' || trustProxy) {
+    // Respect X-Forwarded-For behind Render / cloud load balancers for client IP audit & rate limiting
+    const httpAdapter = app.getHttpAdapter().getInstance() as {
+      set?: (setting: string, value: unknown) => void;
+    };
+    httpAdapter.set?.('trust proxy', 1);
+  }
 
   app.use(
     helmet({
@@ -55,32 +65,36 @@ async function bootstrap(): Promise<void> {
   // Enable graceful shutdown hooks for Docker / orchestrator signals
   app.enableShutdownHooks();
 
-  const swaggerConfig = new DocumentBuilder()
-    .setTitle(appName)
-    .setDescription(
-      'REST API for the Logistics Procurement Strategy Decision Support System (Phase 1).',
-    )
-    .setVersion(appVersion)
-    .addBearerAuth()
-    .addTag('Health', 'Service liveness, readiness, and database connectivity')
-    .addTag('Auth', 'Authentication and current user session')
-    .addTag('Users', 'User management and role assignment')
-    .addTag('Audit Logs', 'System activity and security audit logs')
-    .build();
+  if (nodeEnv !== 'production' || enableSwagger) {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle(appName)
+      .setDescription(
+        'REST API for the Logistics Procurement Strategy Decision Support System.',
+      )
+      .setVersion(appVersion)
+      .addBearerAuth()
+      .addTag('Health', 'Service liveness, readiness, and database connectivity')
+      .addTag('Auth', 'Authentication and current user session')
+      .addTag('Users', 'User management and role assignment')
+      .addTag('Audit Logs', 'System activity and security audit logs')
+      .build();
 
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
-  SwaggerModule.setup('api/docs', app, document, {
-    swaggerOptions: {
-      persistAuthorization: true,
-    },
-  });
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('api/docs', app, document, {
+      swaggerOptions: {
+        persistAuthorization: true,
+      },
+    });
+  }
 
   await app.listen(port, '0.0.0.0');
 
   logger.log(
-    `${appName} v${appVersion} listening on http://localhost:${port}/${apiPrefix}`,
+    `${appName} v${appVersion} listening on http://0.0.0.0:${port}/${apiPrefix}`,
   );
-  logger.log(`Swagger UI available at http://localhost:${port}/api/docs`);
+  if (nodeEnv !== 'production' || enableSwagger) {
+    logger.log(`Swagger UI available at http://0.0.0.0:${port}/api/docs`);
+  }
   logger.log(
     `Active database dialect: ${configService.get<string>('DB_TYPE')} (synchronize: false)`,
   );

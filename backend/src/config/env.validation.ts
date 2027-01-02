@@ -11,20 +11,57 @@ export const envValidationSchema = Joi.object({
   API_PREFIX: Joi.string().default('api/v1'),
   CORS_ORIGIN: Joi.string().default('http://localhost:5173'),
 
+  DATABASE_URL: Joi.string()
+    .uri({ scheme: ['postgres', 'postgresql', 'mysql'] })
+    .optional()
+    .allow(''),
   DB_TYPE: Joi.string()
     .valid(...SUPPORTED_DB_TYPES)
     .default('mysql'),
-  DB_HOST: Joi.string().hostname().required(),
-  DB_PORT: Joi.number().port().required(),
-  DB_USERNAME: Joi.string().min(1).required(),
-  DB_PASSWORD: Joi.string().min(1).required(),
-  DB_DATABASE: Joi.string().min(1).required(),
+  DB_HOST: Joi.when('DATABASE_URL', {
+    is: Joi.string().min(1),
+    then: Joi.string().hostname().optional().allow(''),
+    otherwise: Joi.string().hostname().required(),
+  }),
+  DB_PORT: Joi.when('DATABASE_URL', {
+    is: Joi.string().min(1),
+    then: Joi.number().port().optional(),
+    otherwise: Joi.number().port().required(),
+  }),
+  DB_USERNAME: Joi.when('DATABASE_URL', {
+    is: Joi.string().min(1),
+    then: Joi.string().min(1).optional().allow(''),
+    otherwise: Joi.string().min(1).required(),
+  }),
+  DB_PASSWORD: Joi.when('DATABASE_URL', {
+    is: Joi.string().min(1),
+    then: Joi.string().min(1).optional().allow(''),
+    otherwise: Joi.string().min(1).required(),
+  }),
+  DB_DATABASE: Joi.when('DATABASE_URL', {
+    is: Joi.string().min(1),
+    then: Joi.string().min(1).optional().allow(''),
+    otherwise: Joi.string().min(1).required(),
+  }),
   DB_LOGGING: Joi.boolean().truthy('true').falsy('false').default(false),
   DB_SSL: Joi.boolean().truthy('true').falsy('false').default(false),
+  DB_SSL_REJECT_UNAUTHORIZED: Joi.boolean()
+    .truthy('true')
+    .falsy('false')
+    .default(true),
   DB_ALLOW_PUBLIC_KEY_RETRIEVAL: Joi.boolean()
     .truthy('true')
     .falsy('false')
     .default(false),
+
+  JWT_SECRET: Joi.when('NODE_ENV', {
+    is: 'production',
+    then: Joi.string().min(32).required(),
+    otherwise: Joi.string().min(8).required(),
+  }),
+  JWT_EXPIRES_IN: Joi.string().default('1d'),
+  ENABLE_SWAGGER: Joi.boolean().truthy('true').falsy('false').default(false),
+  TRUST_PROXY: Joi.boolean().truthy('true').falsy('false').default(false),
 
   BCRYPT_SALT_ROUNDS: Joi.number().integer().min(10).max(14).default(10),
   ENABLE_ADMIN_BOOTSTRAP: Joi.boolean()

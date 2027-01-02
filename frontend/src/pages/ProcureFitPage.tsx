@@ -36,6 +36,7 @@ import { Link } from 'react-router-dom';
 import { SwotAlignmentTab } from '../components/procurefit/SwotAlignmentTab';
 import { TcoSimulatorTab } from '../components/procurefit/TcoSimulatorTab';
 import { StrategyGateTab } from '../components/procurefit/StrategyGateTab';
+import { TowsDecisionTab } from '../components/procurefit/TowsDecisionTab';
 import { companyProfileApi } from '../api/company-profile.api';
 import {
     CompanyProfileHeaderStatus,
@@ -43,7 +44,7 @@ import {
 } from '../components/procurefit/CompanyProfileHeaderStatus';
 ChartJS.register(LinearScale, PointElement, ArcElement, Tooltip, Legend);
 
-type TabKey = 'dashboard' | 'items' | 'swot' | 'tco' | 'strategy';
+type TabKey = 'dashboard' | 'items' | 'swot' | 'tco' | 'strategy' | 'tows-decision';
 
 const CAT_COLORS: Record<string, string> = {
     Strategic: '#e11d48',
@@ -444,6 +445,7 @@ export default function ProcureFitPage() {
         { key: 'swot', label: 'SWOT & Alignment Gap', icon: <Layers className="w-4 h-4" /> },
         { key: 'tco', label: 'TCO & Switching Cost', icon: <Calculator className="w-4 h-4" /> },
         { key: 'strategy', label: 'Đề xuất chiến lược', icon: <Compass className="w-4 h-4" /> },
+        { key: 'tows-decision', label: 'TOWS & AI Quyết định', icon: <ArrowRight className="w-4 h-4" /> },
     ];
     const dataSourceLabel = loadingItems
         ? 'Đang tải Master Data...'
@@ -921,6 +923,12 @@ export default function ProcureFitPage() {
                                 : 'Phân tích chiến lược cần đơn giá, số lượng năm và lead time hợp lệ cho mặt hàng đang chọn.'}
                         </p>
                     )
+                )}
+                {activeTab === 'tows-decision' && (
+                    <TowsDecisionTab
+                        selectedItemId={selectedItem?.id ?? null}
+                        period={analysisPeriod}
+                    />
                 )}
             </main>
         </div>

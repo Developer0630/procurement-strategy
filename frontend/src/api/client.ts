@@ -3,8 +3,13 @@ import { TOKEN_KEY } from './auth.constants';
 
 export { TOKEN_KEY };
 
+const rawBaseUrl =
+  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env.VITE_API_URL ||
+  'http://localhost:3000/api/v1';
+
 export const apiClient = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1',
+  baseURL: rawBaseUrl.replace(/\/+$/, ''),
   headers: {
     'Content-Type': 'application/json',
   },

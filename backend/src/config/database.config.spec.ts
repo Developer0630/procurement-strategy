@@ -76,4 +76,26 @@ describe('database.config', () => {
       scale: 2,
     });
   });
+
+  it('parses Render-style PostgreSQL DATABASE_URL and respects DB_SSL_REJECT_UNAUTHORIZED', () => {
+    const opts = buildDataSourceOptions({
+      DATABASE_URL:
+        'postgresql://render_user:s%40cretPass@dpg-abc123.oregon-postgres.render.com:5432/procurefit_prod',
+      DB_TYPE: 'postgres',
+      DB_SSL: 'true',
+      DB_SSL_REJECT_UNAUTHORIZED: 'false',
+    });
+
+    expect(opts.type).toBe('postgres');
+    expect(opts.synchronize).toBe(false);
+    if (opts.type === 'postgres') {
+      expect(opts.host).toBe('dpg-abc123.oregon-postgres.render.com');
+      expect(opts.port).toBe(5432);
+      expect(opts.username).toBe('render_user');
+      expect(opts.password).toBe('s@cretPass');
+      expect(opts.database).toBe('procurefit_prod');
+      expect(opts.ssl).toEqual({ rejectUnauthorized: false });
+      expect(opts.extra).toEqual({ options: '-c timezone=UTC' });
+    }
+  });
 });
