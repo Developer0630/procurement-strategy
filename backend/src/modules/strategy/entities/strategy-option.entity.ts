@@ -36,7 +36,7 @@ export class StrategyOption {
   @Column({ name: 'sourcing_type', type: 'varchar', length: 30 })
   sourcingType: SourcingType;
 
-  @Column({ name: 'item_id', type: 'varchar', length: 36, nullable: true })
+  @Column({ name: 'item_id', type: 'uuid', nullable: true })
   itemId?: string | null;
 
   @ManyToOne(() => ProcurementItem, { onDelete: 'SET NULL', nullable: true })

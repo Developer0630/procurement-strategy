@@ -16,7 +16,7 @@ export class StrategyRecommendation {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ name: 'item_id', type: 'varchar', length: 36, nullable: true })
+  @Column({ name: 'item_id', type: 'uuid', nullable: true })
   itemId?: string | null;
 
   @Column({ type: 'varchar', length: 30, nullable: true })
@@ -26,14 +26,14 @@ export class StrategyRecommendation {
   @JoinColumn({ name: 'item_id' })
   item?: ProcurementItem | null;
 
-  @Column({ name: 'swot_analysis_id', type: 'varchar', length: 36, nullable: true })
+  @Column({ name: 'swot_analysis_id', type: 'uuid', nullable: true })
   swotAnalysisId?: string | null;
 
   @ManyToOne(() => SwotAnalysis, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'swot_analysis_id' })
   swotAnalysis?: SwotAnalysis | null;
 
-  @Column({ name: 'selected_option_id', type: 'varchar', length: 36, nullable: true })
+  @Column({ name: 'selected_option_id', type: 'uuid', nullable: true })
   selectedOptionId?: string | null;
 
   @ManyToOne(() => StrategyOption, { onDelete: 'SET NULL', nullable: true })

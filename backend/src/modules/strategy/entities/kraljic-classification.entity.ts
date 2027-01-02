@@ -20,7 +20,7 @@ export class KraljicClassification {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ name: 'item_id', type: 'varchar', length: 36 })
+  @Column({ name: 'item_id', type: 'uuid' })
   itemId: string;
 
   @ManyToOne(() => ProcurementItem, { onDelete: 'CASCADE' })
