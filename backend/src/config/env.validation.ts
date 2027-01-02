@@ -37,6 +37,11 @@ export const envValidationSchema = Joi.object({
   BOOTSTRAP_ADMIN_FULL_NAME: Joi.string().min(2).max(150).optional().allow(''),
 
   TAVILY_API_KEY: Joi.string().max(512).optional().allow(''),
+  TAVILY_BASE_URL: Joi.string()
+    .uri({ scheme: ['http', 'https'] })
+    .max(512)
+    .default('https://api.tavily.com/search'),
+  TAVILY_TIMEOUT_MS: Joi.number().integer().min(1000).max(60000).default(12000),
   GEMINI_API_KEY: Joi.string().max(512).optional().allow(''),
   GEMINI_MODEL: Joi.string().trim().min(1).max(100).default('gemini-3.8-flash'),
 });

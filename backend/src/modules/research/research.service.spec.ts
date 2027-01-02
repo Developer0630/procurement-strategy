@@ -29,6 +29,7 @@ describe('ResearchService synthesis', () => {
   };
   let llmProvider: {
     synthesize: jest.Mock;
+    suggestQueries: jest.Mock;
   };
   let searchProvider: {
     search: jest.Mock;
@@ -78,7 +79,14 @@ describe('ResearchService synthesis', () => {
       find: jest.fn().mockResolvedValue([]),
       save: jest.fn(),
     };
-    llmProvider = { synthesize: jest.fn().mockResolvedValue([]) };
+    llmProvider = {
+      synthesize: jest.fn().mockResolvedValue([]),
+      suggestQueries: jest.fn().mockResolvedValue([
+        'query 1',
+        'query 2',
+        'query 3',
+      ]),
+    };
     searchProvider = { search: jest.fn() };
 
     const txRunRepository = {
@@ -356,6 +364,41 @@ describe('ResearchService synthesis', () => {
     }, userId)).rejects.toBeInstanceOf(BadRequestException);
 
     expect(runRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('returns safe local query suggestions when Gemini provider is unavailable', async () => {
+    const { ProviderError } = await import('./providers/provider-error');
+    llmProvider.suggestQueries.mockRejectedValue(
+      new ProviderError('PROVIDER_NOT_CONFIGURED', 503, 'Gemini chưa được cấu hình.'),
+    );
+
+    const result = await service.suggestQueries(
+      { scope: SwotScope.COMPANY_WIDE, period: '2027' },
+      userId,
+    );
+
+    expect(result.source).toBe('LOCAL_FALLBACK');
+    expect(result.fallbackReason).toBe('PROVIDER_NOT_CONFIGURED');
+    expect(result.suggestions).toHaveLength(3);
+    expect(result.suggestions.every((q) => q.includes('2027'))).toBe(true);
+  });
+
+  it('surfaces Tavily plan limit (402) on search without pretending search succeeded', async () => {
+    const { ProviderError } = await import('./providers/provider-error');
+    searchProvider.search.mockRejectedValue(
+      new ProviderError(
+        'PROVIDER_PLAN_LIMIT',
+        402,
+        'Search Provider vượt giới hạn gói.',
+        { provider: 'TAVILY', upstreamStatus: 432, providerRequestId: 'req-432' },
+      ),
+    );
+
+    await expect(service.searchRun(runId, userId)).rejects.toMatchObject({
+      status: 402,
+    });
+    expect(persistedRun.status).toBe(ResearchRunStatus.SEARCH_FAILED);
+    expect(persistedRun.providerErrorCode).toBe('PROVIDER_PLAN_LIMIT');
   });
 });
 

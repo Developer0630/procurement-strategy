@@ -63,6 +63,15 @@ function describeError(error: unknown): string {
     if (error.errorCode === 'PROVIDER_QUOTA_EXCEEDED' || error.statusCode === 429) {
       return `${error.message} Hãy chờ quota được cấp lại rồi thử lại; hệ thống không tự chuyển sang dịch vụ trả phí.`;
     }
+    if (error.errorCode === 'PROVIDER_PLAN_LIMIT' || error.statusCode === 402) {
+      return `${error.message} Kiểm tra giới hạn gói hoặc hạn mức tài khoản; hệ thống không tự chuyển sang dịch vụ trả phí.`;
+    }
+    if (error.errorCode === 'PROVIDER_AUTH_FAILED') {
+      return `${error.message} Kiểm tra lại API key của provider trong cấu hình backend.`;
+    }
+    if (error.errorCode === 'PROVIDER_NOT_CONFIGURED') {
+      return `${error.message} Cần cấu hình API key trong biến môi trường backend.`;
+    }
     if (error.errorCode === 'SOURCE_ARCHIVED') return error.message;
     return error.message;
   }
@@ -297,6 +306,9 @@ export function ResearchSection({
         ...(scope === 'PRODUCT' && itemId ? { itemId } : {}),
       });
       setQuerySuggestions(response.suggestions);
+      if (response.source === 'LOCAL_FALLBACK') {
+        setNotice('AI gợi ý tạm thời không khả dụng; đang hiển thị gợi ý truy vấn cục bộ an toàn.');
+      }
     } catch (suggestError) {
       setError(describeError(suggestError));
     } finally {

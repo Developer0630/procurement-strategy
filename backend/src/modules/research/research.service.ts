@@ -154,8 +154,9 @@ export class ResearchService {
     if (dto.scope === SwotScope.COMPANY_WIDE && dto.itemId) {
       throw new BadRequestException('Không chấp nhận itemId với scope COMPANY_WIDE.');
     }
+    let item: ProcurementItem | null = null;
     if (dto.scope === SwotScope.PRODUCT) {
-      const item = await this.itemRepository.findOne({ where: { id: dto.itemId } });
+      item = await this.itemRepository.findOne({ where: { id: dto.itemId } });
       if (!item) throw new NotFoundException('Không tìm thấy sản phẩm được chọn.');
     }
     try {
@@ -164,10 +165,48 @@ export class ResearchService {
           scope: dto.scope,
           period,
         }),
+        source: 'GEMINI' as const,
       };
     } catch (error) {
+      if (error instanceof ProviderError) {
+        LOGGER.warn(
+          JSON.stringify({
+            provider: error.provider ?? 'GEMINI',
+            operation: 'suggestQueries',
+            statusCode: error.upstreamStatus ?? error.httpStatus,
+            errorCode: error.code,
+            requestId: error.providerRequestId ?? null,
+            fallback: 'LOCAL_FALLBACK',
+          }),
+        );
+        return {
+          suggestions: this.buildLocalQuerySuggestions(dto.scope, period, item),
+          source: 'LOCAL_FALLBACK' as const,
+          fallbackReason: error.code,
+        };
+      }
       this.throwProviderHttpError(error, 'Không thể tạo gợi ý truy vấn.');
     }
+  }
+
+  private buildLocalQuerySuggestions(
+    scope: SwotScope,
+    period: string,
+    item: ProcurementItem | null,
+  ): string[] {
+    if (scope === SwotScope.PRODUCT && item?.name?.trim()) {
+      const subject = item.name.trim();
+      return [
+        `${subject} supply chain risks and price trend ${period}`,
+        `${subject} supplier market capacity and lead time ${period}`,
+        `${subject} procurement cost drivers and alternatives ${period}`,
+      ];
+    }
+    return [
+      `logistics procurement market risks and freight rate trends ${period}`,
+      `supply chain disruption and supplier resilience outlook ${period}`,
+      `strategic sourcing cost optimization opportunities ${period}`,
+    ];
   }
 
   async findRun(runId: string, userId?: string) {
@@ -821,7 +860,24 @@ export class ResearchService {
       else run.llmErrorCode = code;
       await repository.save(run);
     });
-    LOGGER.warn(`Research operation failed: run=${runId}, code=${code}`);
+    const provider =
+      error instanceof ProviderError
+        ? error.provider ?? (status === ResearchRunStatus.SEARCH_FAILED ? 'TAVILY' : 'GEMINI')
+        : status === ResearchRunStatus.SEARCH_FAILED
+          ? 'TAVILY'
+          : 'GEMINI';
+    LOGGER.warn(
+      JSON.stringify({
+        runId,
+        provider,
+        statusCode:
+          error instanceof ProviderError
+            ? error.upstreamStatus ?? error.httpStatus
+            : 503,
+        errorCode: code,
+        requestId: error instanceof ProviderError ? error.providerRequestId ?? null : null,
+      }),
+    );
   }
 
   private async restoreOperationStatus(
@@ -848,7 +904,12 @@ export class ResearchService {
     if (error instanceof HttpException) throw error;
     if (error instanceof ProviderError) {
       throw new HttpException(
-        { error: error.code, message: error.message },
+        {
+          error: error.code,
+          message: error.message,
+          ...(error.provider ? { provider: error.provider } : {}),
+          ...(error.providerRequestId ? { requestId: error.providerRequestId } : {}),
+        },
         error.httpStatus,
       );
     }

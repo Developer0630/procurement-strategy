@@ -786,6 +786,19 @@ describe('AI Research schema migrations', () => {
     ).toBe(true);
   });
 
+  it('maps ResearchRun JSON filter properties to snake_case migration columns', () => {
+    const columns = getMetadataArgsStorage().columns.filter(
+      (column) => column.target === ResearchRun,
+    );
+    const byProperty = new Map(
+      columns.map((column) => [String(column.propertyName), column.options.name]),
+    );
+
+    expect(byProperty.get('requestedFilters')).toBe('requested_filters');
+    expect(byProperty.get('appliedFilters')).toBe('applied_filters');
+    expect(byProperty.get('synthesisResultIds')).toBe('synthesis_result_ids');
+  });
+
   it('uses DB-specific timestamp types for every Research timestamp in both migrations', async () => {
     const mysql = createFakeQueryRunner();
     const postgres = createFakeQueryRunner();

@@ -35,6 +35,11 @@ services:
       dockerfile: Dockerfile
     container_name: procurement-backend
     restart: unless-stopped
+    env_file:
+      - path: ./backend/.env
+        required: false
+      - path: ./.env
+        required: false
     environment:
       NODE_ENV: ${NODE_ENV:-production}
       PORT: 3000

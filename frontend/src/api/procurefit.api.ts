@@ -448,7 +448,11 @@ export const procureFitApi = {
       file,
     ),
   suggestResearchQueries: (payload: { scope: SwotScope; period: string; itemId?: string }) =>
-    researchRequest<{ suggestions: string[] }>('/research/query-suggestions', 'POST', payload),
+    researchRequest<{
+      suggestions: string[];
+      source?: 'GEMINI' | 'LOCAL_FALLBACK';
+      fallbackReason?: string | null;
+    }>('/research/query-suggestions', 'POST', payload),
   synthesizeResearch: (
     runId: string,
     payload: {

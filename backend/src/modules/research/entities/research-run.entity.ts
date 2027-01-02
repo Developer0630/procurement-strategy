@@ -50,10 +50,10 @@ export class ResearchRun {
   @Column({ type: 'varchar', length: 20 })
   period: string;
 
-  @Column({ type: 'json', nullable: true })
+  @Column({ name: 'requested_filters', type: 'json', nullable: true })
   requestedFilters?: Record<string, unknown> | null;
 
-  @Column({ type: 'json', nullable: true })
+  @Column({ name: 'applied_filters', type: 'json', nullable: true })
   appliedFilters?: Record<string, unknown> | null;
 
   @Column({ name: 'synthesis_result_ids', type: 'json', nullable: true })
